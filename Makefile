@@ -88,6 +88,11 @@ SM6115:
 	PROJECT=ROCKNIX DEVICE=SM6115 ARCH=arm ./scripts/build_distro
 	PROJECT=ROCKNIX DEVICE=SM6115 ARCH=aarch64 ./scripts/build_distro
 
+MT6893:
+	unset DEVICE_ROOT
+	PROJECT=ROCKNIX DEVICE=MT6893 ARCH=arm ./scripts/build_distro
+	PROJECT=ROCKNIX DEVICE=MT6893 ARCH=aarch64 ./scripts/build_distro
+
 SM8250:
 	unset DEVICE_ROOT
 	PROJECT=ROCKNIX DEVICE=SM8250 ARCH=arm ./scripts/build_distro
