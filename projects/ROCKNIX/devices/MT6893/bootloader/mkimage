@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: GPL-2.0
+# MT6893 (Retroid Pocket 4 Pro): sourced by scripts/mkimage (arm-efi branch)
+# before KERNEL/SYSTEM are copied to the FAT partition.
+#
+# MediaTek LK never reads this FAT partition: it boots the Android boot image
+# (header v2) in boot_a.  The FAT keeps the usual ROCKNIX layout (KERNEL,
+# SYSTEM, dtbs/) for the initramfs, and rp4pro/ holds what the boot_a image is
+# built from:
+#   rp4pro/stock-dtb          the dtb section of the stock boot_a (vendor
+#                             data: only when MT6893_STOCK_DTB is given to
+#                             the build; never in git)
+#   rp4pro/boot-rocknix.img   boot image for `fastboot flash boot_a`
+#   rp4pro/post-flash.sh.debug  USB ACM console hook for the initramfs
+# A copy of the boot image also lands next to the disk image:
+#   target/<image name>-boot_a.img
+
+echo "image: copying device trees..."
+mcopy -s -o "${RELEASE_DIR}/3rdparty/bootloader/dtbs" ::
+
+mmd ::/rp4pro
+# bring-up hook, inactive until copied to /post-flash.sh (see the file)
+mcopy "${RELEASE_DIR}/3rdparty/bootloader/rp4pro-post-flash.sh" ::/rp4pro/post-flash.sh.debug
+
+if [ -n "${MT6893_STOCK_DTB}" ] && [ -f "${MT6893_STOCK_DTB}" ]; then
+  echo "image: building the boot_a image (LK, header v2)..."
+  sh "${RELEASE_DIR}/3rdparty/bootloader/rp4pro-bootimg.sh" \
+    "${TARGET_IMG}/${BUILD_NAME}.kernel" "${MT6893_STOCK_DTB}" \
+    "${TARGET_IMG}/${IMAGE_NAME}-boot_a.img"
+  sha256sum "${TARGET_IMG}/${IMAGE_NAME}-boot_a.img" > "${TARGET_IMG}/${IMAGE_NAME}-boot_a.img.sha256"
+  mcopy "${MT6893_STOCK_DTB}" ::/rp4pro/stock-dtb
+  mcopy "${TARGET_IMG}/${IMAGE_NAME}-boot_a.img" ::/rp4pro/boot-rocknix.img
+else
+  echo "image: MT6893_STOCK_DTB not set: no boot_a image built."
+  echo "image: build one later with rp4pro-bootimg.sh KERNEL <stock dtb> OUT"
+fi
