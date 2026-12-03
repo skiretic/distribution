@@ -1,0 +1,26 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+# MT6893 LVTS zones: cpu-big0..3, cpu-little0..3, gpu0, gpu1 (+ vpu, infra,
+# cam, md: not used here).  No zone is named gpu-top*, so the GPU sensor is
+# the hotter-by-design gpu0.
+
+DEVICE_TEMP_SENSOR=""
+DEVICE_GPU_TEMP_SENSOR=""
+for zone in /sys/devices/virtual/thermal/thermal_zone*/; do
+  type=$(cat "${zone}type" 2>/dev/null)
+  case "${type}" in
+    cpu*|gpu*)
+      DEVICE_TEMP_SENSOR="${DEVICE_TEMP_SENSOR} ${zone}temp"
+      ;;
+  esac
+  case "${type}" in
+    gpu0)
+      DEVICE_GPU_TEMP_SENSOR="${zone}temp"
+      ;;
+  esac
+done
+
+cat <<EOF2 >/storage/.config/profile.d/005-thermal_path
+DEVICE_TEMP_SENSOR="${DEVICE_TEMP_SENSOR}"
+DEVICE_GPU_TEMP_SENSOR="${DEVICE_GPU_TEMP_SENSOR}"
+EOF2

@@ -1,0 +1,9 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+# MT6893 (Retroid Pocket 4 Pro), card "rp4pro": the speaker amplifiers hang
+# off the MT6359 headphone buffer, so speaker and jack share one path; the
+# routing is set by 051-rp4pro-audio below, not by DEVICE_PLAYBACK_PATH.
+
+cat <<EOF2 >/storage/.config/profile.d/002-audio_path
+ALSA_PRIMARY_CARD="rp4pro"
+EOF2

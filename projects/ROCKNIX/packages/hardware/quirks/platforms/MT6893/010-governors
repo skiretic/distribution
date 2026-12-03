@@ -1,0 +1,12 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+# MT6893: little A55 = policy0 (cpu0-3), big A78 = policy4 (cpu4-6), prime
+# A78 = policy7 (cpu7).  The policies only exist once MCUPM CPU DVFS runs
+# (not yet on the rp4pro kernel: ROCKNIX's CPU governor switches are no-ops
+# until then).  GPU: panfrost devfreq on 13000000.mali; the ROCKNIX board
+# tree caps its OPP table at 350 MHz, so "performance" stays safe.
+
+cat <<EOF2 >/storage/.config/profile.d/010-governors
+CPU_FREQ=("/sys/devices/system/cpu/cpufreq/policy0" "/sys/devices/system/cpu/cpufreq/policy4" "/sys/devices/system/cpu/cpufreq/policy7")
+GPU_FREQ=("/sys/class/devfreq/13000000.mali")
+EOF2
