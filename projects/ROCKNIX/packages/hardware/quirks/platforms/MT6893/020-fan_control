@@ -1,0 +1,17 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+# MT6893 (Retroid Pocket 4 Pro): pwm-fan on PWM_1 with the GPIO18 power
+# switch as fan-supply, no tachometer.  The ROCKNIX board tree binds it to
+# one zone (cpu-big0) with six active trips that bin/fancontrol rewrites per
+# profile.  pwm1_enable 3 = PWM and fan power off at duty 0 (mode 2 would
+# keep the fan powered with the PWM low, behavior unknown on this fan).
+
+cat <<EOF2 >/storage/.config/profile.d/020-fan_control
+
+FANDIR="\$(dirname \$(ls /sys/class/hwmon/hwmon*/pwm1 2>/dev/null | head -n1))"
+
+DEVICE_HAS_FAN="true"
+DEVICE_PWM_FAN="\${FANDIR}/pwm1"
+DEVICE_FAN_INPUT="\${FANDIR}/pwm1"
+DEVICE_FAN_ENABLE_MODE="3"
+EOF2

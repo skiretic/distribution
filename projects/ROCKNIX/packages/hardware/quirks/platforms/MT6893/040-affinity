@@ -1,0 +1,8 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+# MT6893: cpu0-3 Cortex-A55, cpu4-7 Cortex-A78 (cpu7 = prime core)
+
+cat <<EOF2 >/storage/.config/profile.d/040-affinity
+SLOW_CORES="taskset -c 0-3"
+FAST_CORES="taskset -c 4-7"
+EOF2

@@ -1,0 +1,8 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+# MT6893: Retroid Pocket 4 Pro (MediaTek Dimensity 1100)
+
+cat <<EOF2 >/storage/.config/profile.d/001-device_config
+# Device Features
+DEVICE_HAS_TOUCHSCREEN="true"
+EOF2

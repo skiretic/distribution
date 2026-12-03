@@ -1,0 +1,33 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+# MT6893 (Retroid Pocket 4 Pro) mixer routing for card "rp4pro" (from the
+# rp4pro rootfs script rp4-audio-defaults).  The hardware is set to the
+# owner-chosen speaker maximum (Headset Volume index 11, ADDA_DL_GAIN at the
+# driver default 63311: louder steps rattle the speakers) and PipeWire's
+# volume scales below that.  Speakers Switch follows the ACCDET jack
+# kcontrol "Headphones Jack" when the kernel has it.
+
+CARD=rp4pro
+i=0
+until amixer -q -c ${CARD} cget name='HP Mux' >/dev/null 2>&1; do
+  i=$((i + 1)); [ ${i} -ge 20 ] && exit 0
+  sleep 0.5
+done
+
+set_ctl() {
+  amixer -q -c ${CARD} cset name="$1" "$2" >/dev/null 2>&1
+}
+
+set_ctl 'ADDA_DL_CH1 DL1_CH1' 1
+set_ctl 'ADDA_DL_CH2 DL1_CH2' 1
+set_ctl 'DAC In Mux' 'Normal Path'
+set_ctl 'HP Mux' 'Audio Playback'
+set_ctl 'Headset Volume' 11,11
+set_ctl 'ADDA_DL_GAIN' 63311
+
+JACK=$(amixer -c ${CARD} cget name='Headphones Jack' 2>/dev/null | sed -n 's/^ *: values=//p' | tail -1)
+if [ "${JACK}" = "on" ]; then
+  set_ctl 'Speakers Switch' off
+else
+  set_ctl 'Speakers Switch' on
+fi
