@@ -1,0 +1,38 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ShadowBlip/InputPlumber/main/rootfs/usr/share/inputplumber/schema/composite_device_v1.json
+# Retroid Pocket 4 Pro (MT6893): the MCU gamepad on UART, driven by the
+# rp4pro kernel driver retroid-pocket-gamepad (input name "Retroid Pocket
+# Controller", 0x2022:0x3001, phys "serial0/input0").  Face buttons are
+# positional (BTN_SOUTH = bottom), triggers are ABS_Z / ABS_RZ (0..range).
+# Stick axes: the driver inverts the left stick X itself (invert_x=1, kernel
+# commit "invert the stick X axes", image 21 and rp4pro-rocknix), so no axis
+# inversion here.
+version: 1
+
+kind: CompositeDevice
+
+name: Retroid Pocket 4 Pro Layout
+
+matches:
+  - udev:
+      sys_path: /sys/firmware/devicetree/base
+      attributes:
+        - name: model
+          value: Retroid Pocket 4 Pro
+
+single_source: false
+
+source_devices:
+  - group: gamepad
+    evdev:
+      name: Retroid Pocket Controller
+      vendor_id: "2022"
+      product_id: "3001"
+      handler: event*
+    capability_map_id: rp4pro_mcu
+
+options:
+  auto_manage: true
+
+target_devices:
+  - ds5
+  - keyboard
