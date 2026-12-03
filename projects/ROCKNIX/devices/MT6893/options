@@ -1,0 +1,91 @@
+################################################################################
+# setup device defaults
+# MT6893 = MediaTek Dimensity 1100 (MT6891 SKU on the Retroid Pocket 4 Pro):
+# 4x Cortex-A78 + 4x Cortex-A55, Mali-G77 MC9 (panfrost, GLES 3.1, no Vulkan).
+# Kernel: the local rp4pro 7.3.4 tree (see packages/linux/package.mk, MT6893).
+# Boot: MediaTek LK boots boot_a (Android boot image v2); the FAT ROCKNIX
+# partition carries KERNEL/SYSTEM as usual, and bootloader/ builds the boot_a
+# image (rp4pro-bootimg.sh).  The kernel cmdline is forced in the kernel
+# config (CONFIG_CMDLINE), so EXTRA_CMDLINE is informational only.
+################################################################################
+
+  # The TARGET_CPU variable controls which processor should be targeted for
+  # generated code.
+    case ${TARGET_ARCH} in
+      aarch64)
+        TARGET_CPU="cortex-a78.cortex-a55"
+        TARGET_CPU_FLAGS="+crypto+crc+fp+simd"
+        ;;
+      arm)
+        TARGET_KERNEL_ARCH="arm64"
+        TARGET_FLOAT="hard"
+        TARGET_CPU="cortex-a78.cortex-a55"
+        TARGET_CPU_FLAGS="+crc"
+        TARGET_FPU="crypto-neon-fp-armv8"
+        ;;
+    esac
+
+    PARTITION_TABLE="gpt"
+    HW_CPU="MediaTek Dimensity 1100"
+
+  # Kernel target
+    KERNEL_TARGET="Image"
+
+  # Additional kernel make parameters (dtbs from config.xml)
+    KERNEL_MAKE_EXTRACMD=" $(get_kernel_make_extracmd)"
+
+  # Kernel cmdline (not used by LK: the kernel forces CONFIG_CMDLINE)
+    EXTRA_CMDLINE="rootwait console=tty0 fbcon=rotate:1 mem_sleep_default=s2idle"
+
+  # Bootloader to use: arm-efi gives the FAT layout and dtbs/; LK itself is
+  # stock and boots boot_a (see bootloader/mkimage, bootloader/update.sh)
+    BOOTLOADER="arm-efi"
+
+  # Mali GPU family
+    GRAPHIC_DRIVERS="panfrost"
+
+  # For maximum cross compatbility
+    PREFER_GLES="yes"
+
+  # VULKAN_SUPPORT: no PanVK for Valhall v9 (G77)
+    VULKAN_SUPPORT="no"
+
+  # Vulkan implementation to use (vulkan-loader / no)
+    VULKAN="no"
+
+  # Voltage-based battery percentage daemon until the MT6359 gauge has a
+  # driver (image 21 adds a BATADC capacity estimate)
+    BATTERYPLUS_SUPPORT="yes"
+
+  # Displayserver to use (wl / no)
+    DISPLAYSERVER="wl"
+
+  # Windowmanager to use (weston / swaywm-env / no)
+    WINDOWMANAGER="swaywm-env"
+
+  # Additional drivers to install:
+  # The vendor Wi-Fi/BT stack (gen4m, conninfra, btif) builds in-tree as
+  # modules; its firmware is vendor data and stays out of this tree.
+    ADDITIONAL_DRIVERS=""
+
+  # Additional Firmware to use ( )
+    FIRMWARE=""
+
+  # Additional packages to install
+    ADDITIONAL_PACKAGES="inputplumber"
+
+  # Debug tty path (ttyGS0 exists only once a USB ACM gadget is bound; see
+  # bootloader/rp4pro-debug-post-flash.sh)
+    DEBUG_TTY="/dev/ttyGS0"
+
+  # Build and install ROCKNIX joypad driver (yes / no)
+    ROCKNIX_JOYPAD="no"
+
+  # ZRAM Algorithm
+    ZRAM_COMPRESSION_ALGO="zstd"
+
+  # ZRAM Size
+    ZRAM_SWAP_SIZE="Auto"
+
+  # Disk Swap
+    SWAP_FILE_SIZE="0"
