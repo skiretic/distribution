@@ -53,6 +53,13 @@ case "${DEVICE}" in
     PKG_EMUS+=" aethersx2-sa armsx2-sa azahar-sa dolphin-sa drastic-sa mednafen melonds-sa vita3kplus-sa vita3k-sa"
     LIBRETRO_CORES+=" dolphin-lr hakux-lr uae4arm-lr"
     ;;
+  MT6893)
+    # Retroid Pocket 4 Pro: panfrost GL/GLES only (no Vulkan on Mali-G77), so
+    # the RK3399 GL set; Vulkan-only emulators (cemu, rpcs3, xemu, vita3k) out.
+    [ "${ENABLE_32BIT}" == "true" ] && EMUS_32BIT="box86 desmume-lr gpsp-lr pcsx_rearmed-lr yabadabadoo-lr"
+    PKG_EMUS+=" aethersx2-sa dolphin-sa drastic-sa mednafen melonds-sa nanoboyadvance-sa"
+    LIBRETRO_CORES+=" beetle-psx-lr bsnes-lr bsnes-hd-lr dolphin-lr uae4arm-lr"
+    ;;
   RK3588)
     [ "${ENABLE_32BIT}" == "true" ] && EMUS_32BIT="box86 desmume-lr gpsp-lr pcsx_rearmed-lr yabadabadoo-lr"
     PKG_EMUS+=" aethersx2-sa armsx2-sa azahar-sa dolphin-sa drastic-sa mednafen melonds-sa supermodel-sa vita3kplus-sa vita3k-sa"
