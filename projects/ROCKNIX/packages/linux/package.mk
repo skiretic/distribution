@@ -47,17 +47,18 @@ case ${DEVICE} in
     ;;
   MT6893)
     # Retroid Pocket 4 Pro.  The kernel is the local rp4pro tree (MT6891-Mainline
-    # based 7.3.4, branch rp4pro-rocknix); it is not published, so it comes from a
+    # based 7.3.4, branch rp4pro-rocknix21 = rp4pro-boot21 + the ROCKNIX
+    # board tree); it is not published, so it comes from a
     # local tarball made with git archive (the build copies it, .git excluded):
-    #   git -C /Volumes/rp4build/wt-rocknix archive --format=tar --prefix=linux/ HEAD \
+    #   git -C /Volumes/rp4build/wt-rocknix21 archive --format=tar --prefix=linux/ HEAD \
     #     | gzip -n > /Volumes/rp4build/rocknix-mt6893-work/linux-mt6893.tar.gz
     # MT6893_KERNEL_TARBALL overrides the path; MT6893_KERNEL_VERSION names the
-    # build dir (use the commit, e.g. "rp4pro-rocknix-$(git rev-parse --short HEAD)").
+    # build dir (use the commit, e.g. "rp4pro-rocknix21-$(git rev-parse --short HEAD)").
     # A directory path also works (file:// + directory = copy without .git), but
     # a tarball pins the commit.  ROCKNIX's generic mainline/7.3 patches are not
     # applied: they are not needed here and two of them do not apply to this
     # tree; devices/MT6893/patches/linux/*.patch still apply.
-    PKG_VERSION="${MT6893_KERNEL_VERSION:-rp4pro-rocknix}"
+    PKG_VERSION="${MT6893_KERNEL_VERSION:-rp4pro-rocknix21}"
     PKG_URL="file://${MT6893_KERNEL_TARBALL:-/Volumes/rp4build/rocknix-mt6893-work/linux-mt6893.tar.gz}"
     PKG_SHA256=""
     PKG_PATCH_DIRS="${DEVICE}"
