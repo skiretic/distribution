@@ -10,16 +10,19 @@
 ################################################################################
 
   # The TARGET_CPU variable controls which processor should be targeted for
-  # generated code.
+  # generated code.  GCC has no "cortex-a78.cortex-a55" big.LITTLE tuning and
+  # config/arch.{arm,aarch64} only know the listed pairs (an unknown value
+  # leaves TARGET_NAME empty), so use cortex-a76.cortex-a55 as SM8250 does:
+  # the A78 runs the same ARMv8.2-A code.
     case ${TARGET_ARCH} in
       aarch64)
-        TARGET_CPU="cortex-a78.cortex-a55"
+        TARGET_CPU="cortex-a76.cortex-a55"
         TARGET_CPU_FLAGS="+crypto+crc+fp+simd"
         ;;
       arm)
         TARGET_KERNEL_ARCH="arm64"
         TARGET_FLOAT="hard"
-        TARGET_CPU="cortex-a78.cortex-a55"
+        TARGET_CPU="cortex-a76.cortex-a55"
         TARGET_CPU_FLAGS="+crc"
         TARGET_FPU="crypto-neon-fp-armv8"
         ;;
