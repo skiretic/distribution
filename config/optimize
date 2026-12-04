@@ -9,7 +9,12 @@ TARGET_LIBDIR="$SYSROOT_PREFIX/lib $SYSROOT_PREFIX/usr/lib"
 TARGET_INCDIR="$SYSROOT_PREFIX/include $SYSROOT_PREFIX/usr/include"
 
 HOST_CPPFLAGS=""
-HOST_CFLAGS="-march=x86-64 -mtune=generic -O2 -DNDEBUG -Wall -pipe -I$TOOLCHAIN/include"
+# -march=x86-64 only on an x86_64 build host (an aarch64 host's gcc rejects it)
+case "$(uname -m)" in
+  x86_64) HOST_CFLAGS="-march=x86-64 -mtune=generic" ;;
+  *) HOST_CFLAGS="" ;;
+esac
+HOST_CFLAGS="${HOST_CFLAGS} -O2 -DNDEBUG -Wall -pipe -I$TOOLCHAIN/include"
 HOST_CXXFLAGS="$HOST_CFLAGS"
 HOST_LDFLAGS="-Wl,-rpath,$TOOLCHAIN/lib -L$TOOLCHAIN/lib"
 HOST_INCDIR="$TOOLCHAIN/include /usr/include"
