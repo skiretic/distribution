@@ -117,12 +117,24 @@ makeinstall_target() {
       S922X) cp -a ${PKG_DIR}/config/S922X/ARMSX2 ${INSTALL}/usr/config ;;
       *) cp -a ${PKG_DIR}/config/inputplumber/ARMSX2 ${INSTALL}/usr/config ;;
     esac
+
+    # No Vulkan on the Mali-G77: start on the OpenGL renderer, not Auto.
+    case ${DEVICE} in
+      MT6893)
+        sed -i '/^Renderer =/c\Renderer = 12' ${INSTALL}/usr/config/ARMSX2/inis/PCSX2.ini
+        ;;
+    esac
 }
 
 post_install() {
   GRAPHICS=""
   case ${GRAPHICS_DRIVER} in
     panfrost) GRAPHICS="export MESA_GL_VERSION_OVERRIDE=3.3 MESA_GLSL_VERSION_OVERRIDE=330" ;;
+  esac
+  # Mali-G77 (Valhall v9) panfrost: desktop GL 3.1, GLES 3.1. Use ARMSX2's
+  # GLES 3.1 path (the one that runs on this GPU) instead of a forced GL 3.3.
+  case ${DEVICE} in
+    MT6893) GRAPHICS="export PREFER_GLES_CONTEXT=1" ;;
   esac
 
   sed -e "s/@GRAPHICS@/${GRAPHICS}/g" -i ${INSTALL}/usr/bin/start_armsx2.sh
