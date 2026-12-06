@@ -1,0 +1,12 @@
+[Unit]
+Description=RP4 Pro power key: short press = suspend, the wake-up press is ignored
+After=systemd-udev-settle.service systemd-logind.service
+
+[Service]
+ExecStartPre=/usr/bin/mkdir -p /run/rp4pro
+ExecStart=/usr/bin/rp4pro-powerkey
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
