@@ -89,6 +89,12 @@ EOF
     sed -i "s#system.loglevel=none#system.loglevel=verbose#g" ${INSTALL}/usr/config/system/configs/system.cfg
   fi
 
+  ### MT6893 (Retroid Pocket 4 Pro): stock's default brightness, 40 %
+  if [ "${DEVICE}" = "MT6893" ]
+  then
+    sed -i "s#^display.brightness=50#display.brightness=40#g" ${INSTALL}/usr/config/system/configs/system.cfg
+  fi
+
   ### Disable automount on AMD64
   if [ "${DEVICE}" = "AMD64" ]
   then

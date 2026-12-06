@@ -1,0 +1,352 @@
+# SPDX-License-Identifier: GPL-2.0
+# MT6893 (Retroid Pocket 4 Pro): sourced by the ROCKNIX initramfs /init at
+# start.  Defines variables and functions only; nothing runs here.
+#
+# One-step kernel updates.  MediaTek LK boots the kernel from the GPT
+# partition boot_a on the internal UFS (Android boot image v2 = kernel +
+# this initramfs + the stock dtb section), never from /flash/KERNEL, while the
+# kernel modules live in /flash/SYSTEM.  An update tar built for this device
+# carries target/BOOT_A + target/BOOT_A.md5 (the boot_a image of its KERNEL,
+# bootloader/release).  /init calls device_update_bootimg after the md5,
+# compatibility and size checks and BEFORE it touches /flash/KERNEL and
+# /flash/SYSTEM:
+#   return 0: go on.  boot_a now holds BOOT_A (written and read back equal,
+#             or it held it already), or the update has no BOOT_A and does
+#             not change the kernel (boot_a not touched at all).
+#   return 1: refused or failed.  boot_a holds what it held before (restored
+#             and read back equal if a write had started); /init then keeps
+#             the installed KERNEL/SYSTEM, so the kernel and modules match.
+# The UFS host is bound only here (insmod; the UFS modules are blacklisted on
+# the kernel command line) and unbound before returning.  The kernel's UFS RO
+# lock lets data writes through only inside boot_a (LUN 2, 4096-byte LBAs
+# 173312..189695, CONFIG_SCSI_UFS_RP4PRO_BOOTA_WINDOW); this script checks
+# that window, the partition label and its geometry before it writes, and it
+# writes nothing but that one partition.
+# Log: /storage/rp4pro-update/update.log; previous boot_a: boot_a.prev.img there.
+
+# /init: retry an interrupted update (power loss) once instead of dropping it
+UPDATE_RETRY_ONCE=yes
+
+RP4_BOOTA_LABEL=boot_a
+RP4_BOOTA_START=1386496      # 512-byte sectors = LBA 173312 x 8
+RP4_BOOTA_SECTORS=131072     # 64 MiB = 16384 LBAs
+RP4_WP_LUN=2
+RP4_WP_FIRST=173312
+RP4_WP_LAST=189695
+RP4_IMG_MAX=26738688         # 25.5 MiB: LK asserts when kernel + ramdisk > 26 MiB
+RP4_UFS_MODULES="kernel/drivers/ufs/core/ufshcd-core.ko kernel/drivers/ufs/host/ufshcd-pltfrm.ko kernel/drivers/phy/mediatek/phy-mtk-ufs.ko kernel/drivers/ufs/host/ufs-mediatek.ko"
+RP4_UFS_UNLOAD="ufs_mediatek phy_mtk_ufs ufshcd_pltfrm ufshcd_core"
+RP4_DIR=/storage/rp4pro-update
+RP4_LOG=${RP4_DIR}/update.log
+RP4_SYSFS=/sys
+RP4_DEV=/dev
+RP4_MODROOTS="/sysroot /update"
+
+rp4_log() {
+  echo "rp4pro: $*"
+  [ -d "${RP4_DIR}" ] && echo "[$(cut -d' ' -f1 /proc/uptime)] $*" >>"${RP4_LOG}"
+  return 0
+}
+
+rp4_loud() {
+  echo ""
+  echo "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!"
+  for l in "$@"; do rp4_log "!!! ${l}"; done
+  echo "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!"
+  echo ""
+}
+
+# sha256 of the first $2 bytes of $1 ($2: a multiple of 2048)
+rp4_sha() {
+  dd if="$1" bs=2048 count=$(( $2 / 2048 )) 2>/dev/null | sha256sum | cut -d' ' -f1
+}
+
+# $3 bytes of $1 at offset $2 equal the printf string $4
+rp4_bytes_eq() {
+  [ "$(dd if="$1" bs=1 skip="$2" count="$3" 2>/dev/null | md5sum | cut -c1-32)" = \
+    "$(printf "$4" | md5sum | cut -c1-32)" ]
+}
+
+rp4_size() {
+  wc -c <"$1" | tr -d ' '
+}
+
+rp4_drop_caches() {
+  sync
+  blockdev --flushbufs "$1" 2>/dev/null
+  echo 3 >/proc/sys/vm/drop_caches 2>/dev/null
+}
+
+rp4_ufs_unload() {
+  local m
+  sync
+  for m in ${RP4_UFS_UNLOAD}; do
+    if [ -d "${RP4_SYSFS}/module/${m}" ]; then
+      rmmod "${m}" || rp4_log "rmmod ${m} failed"
+    fi
+  done
+}
+
+# bind the UFS host with the running kernel's modules (installed SYSTEM, else
+# the new one: on the first update after a USB flash the installed SYSTEM
+# still has the previous kernel's modules), then check the RO lock's window
+rp4_ufs_load() {
+  local rel base= r m n p
+  rel="$(cat /proc/sys/kernel/osrelease)"
+  for r in ${RP4_MODROOTS}; do
+    if [ -f "${r}/usr/lib/kernel-overlays/base/lib/modules/${rel}/kernel/drivers/ufs/host/ufs-mediatek.ko" ]; then
+      base="${r}/usr/lib/kernel-overlays/base/lib/modules/${rel}"
+      break
+    fi
+  done
+  if [ -z "${base}" ]; then
+    rp4_log "no UFS modules for the running kernel ${rel} in the installed or the new SYSTEM"
+    return 1
+  fi
+  rp4_log "UFS modules from ${base}"
+  for m in ${RP4_UFS_MODULES}; do
+    n="$(basename "${m}" .ko | tr - _)"
+    [ -d "${RP4_SYSFS}/module/${n}" ] && continue
+    if ! insmod "${base}/${m}"; then
+      rp4_log "insmod ${m} failed"
+      rp4_ufs_unload
+      return 1
+    fi
+    if [ "${n}" = "ufshcd_core" ]; then
+      p="${RP4_SYSFS}/module/ufshcd_core/parameters"
+      if [ "$(cat ${p}/wp_guard 2>/dev/null)" != "Y" ] ||
+         [ "$(cat ${p}/wp_lun 2>/dev/null)" != "${RP4_WP_LUN}" ] ||
+         [ "$(cat ${p}/wp_first_lba 2>/dev/null)" != "${RP4_WP_FIRST}" ] ||
+         [ "$(cat ${p}/wp_last_lba 2>/dev/null)" != "${RP4_WP_LAST}" ]; then
+        rp4_log "this kernel's UFS lock has no boot_a write window (wp_guard=$(cat ${p}/wp_guard 2>/dev/null) wp_lun=$(cat ${p}/wp_lun 2>/dev/null) lba $(cat ${p}/wp_first_lba 2>/dev/null)..$(cat ${p}/wp_last_lba 2>/dev/null))"
+        rp4_ufs_unload
+        return 1
+      fi
+    fi
+  done
+  return 0
+}
+
+# find the one partition labelled boot_a; sets RP4_PART (/dev node), checks
+# that it is exactly the RO lock's window
+rp4_find_boota() {
+  local i=0 n f found dev
+  while [ ${i} -lt 30 ]; do
+    n=0; found=
+    for f in ${RP4_SYSFS}/class/block/*/uevent; do
+      if grep -q "^PARTNAME=${RP4_BOOTA_LABEL}\$" "${f}" 2>/dev/null; then
+        n=$((n + 1)); found="${f%/uevent}"
+      fi
+    done
+    # all LUs probe together; take the count from a second look 1 s later
+    if [ ${n} -gt 0 ]; then
+      sleep 1
+      n=0; found=
+      for f in ${RP4_SYSFS}/class/block/*/uevent; do
+        if grep -q "^PARTNAME=${RP4_BOOTA_LABEL}\$" "${f}" 2>/dev/null; then
+          n=$((n + 1)); found="${f%/uevent}"
+        fi
+      done
+      break
+    fi
+    sleep 1
+    i=$((i + 1))
+  done
+  if [ ${n} -ne 1 ]; then
+    rp4_log "found ${n} partitions labelled ${RP4_BOOTA_LABEL} (need exactly one)"
+    return 1
+  fi
+  dev="$(grep '^DEVNAME=' "${found}/uevent" | cut -d= -f2)"
+  RP4_PART="${RP4_DEV}/${dev}"
+  if [ ! -b "${RP4_PART}" ]; then
+    rp4_log "${RP4_PART} is not a block device"
+    return 1
+  fi
+  if [ "$(cat ${found}/start)" != "${RP4_BOOTA_START}" ] ||
+     [ "$(cat ${found}/size)" != "${RP4_BOOTA_SECTORS}" ]; then
+    rp4_log "${dev} (${RP4_BOOTA_LABEL}) start $(cat ${found}/start) size $(cat ${found}/size), expected ${RP4_BOOTA_START} ${RP4_BOOTA_SECTORS}: not the write window"
+    return 1
+  fi
+  if [ "$(cat ${found}/ro)" != "0" ]; then
+    rp4_log "${dev} is read-only"
+    return 1
+  fi
+  rp4_log "${RP4_BOOTA_LABEL} = ${RP4_PART} (start ${RP4_BOOTA_START}, ${RP4_BOOTA_SECTORS} sectors)"
+  return 0
+}
+
+# release names of the module trees in the new SYSTEM
+rp4_new_releases() {
+  ls -1 /update/usr/lib/kernel-overlays/base/lib/modules 2>/dev/null
+}
+
+device_update_bootimg() {
+  local dir="$1" img="$1/BOOT_A" rel r ok want got cur isz blen bdir bfile bsha avail
+
+  RP4PRO_BOOT_A=refused
+  export RP4PRO_BOOT_A
+  mkdir -p "${RP4_DIR}" 2>/dev/null
+  rel="$(cat /proc/sys/kernel/osrelease)"
+  rp4_log "update check: running kernel ${rel}, new SYSTEM modules: $(rp4_new_releases | tr '\n' ' ')"
+
+  # the new KERNEL must have its modules in the new SYSTEM
+  ok=
+  for r in $(rp4_new_releases); do
+    grep -q -F "Linux version ${r} " "${dir}/${UPDATE_KERNEL}" 2>/dev/null && ok="${r}"
+  done
+  if [ -z "${ok}" ]; then
+    rp4_loud "the new ${UPDATE_KERNEL} has no module tree in the new SYSTEM:" "update refused, nothing written"
+    return 1
+  fi
+  rp4_log "new kernel ${ok}"
+
+  if [ ! -e "${img}" ]; then
+    if [ "${ok}" != "${rel}" ]; then
+      rp4_loud "this update changes the kernel (${rel} -> ${ok}) but carries no BOOT_A:" \
+               "boot_a would keep the old kernel without its modules." \
+               "Update refused, nothing written."
+      return 1
+    fi
+    rp4_log "no BOOT_A in the update and the kernel stays ${rel}: boot_a not touched"
+    RP4PRO_BOOT_A=absent
+    return 0
+  fi
+
+  # BOOT_A: md5 always required (also with .nocheck), magic, header, size
+  isz="$(rp4_size "${img}")"
+  rp4_log "BOOT_A ${isz} bytes"
+  if ! grep -q '^[0-9a-f]\{32\}  target/BOOT_A$' "${dir}/BOOT_A.md5" 2>/dev/null ||
+     [ "$(wc -l <"${dir}/BOOT_A.md5" | tr -d ' ')" != "1" ]; then
+    rp4_loud "BOOT_A.md5 missing or malformed: update refused, nothing written"
+    return 1
+  fi
+  want="$(cut -c1-32 "${dir}/BOOT_A.md5")"
+  StartProgress spinner "Checking BOOT_A.md5... "
+  got="$(md5sum <"${img}" | cut -c1-32)"
+  if [ "${got}" = "${want}" ]; then
+    StopProgress "OK"
+  else
+    StopProgress "FAILED"
+    rp4_loud "BOOT_A md5 ${got} != ${want}: update refused, nothing written"
+    return 1
+  fi
+  if [ "$(dd if="${img}" bs=8 count=1 2>/dev/null)" != "ANDROID!" ]; then
+    rp4_loud "BOOT_A has no ANDROID! magic: update refused, nothing written"
+    return 1
+  fi
+  # page size 2048, header version 2
+  if ! rp4_bytes_eq "${img}" 36 8 '\000\010\000\000\002\000\000\000'; then
+    rp4_loud "BOOT_A is not a header v2 image with 2048-byte pages: update refused, nothing written"
+    return 1
+  fi
+  if [ $((isz % 2048)) -ne 0 ] || [ "${isz}" -lt 4096 ] ||
+     [ "${isz}" -gt "${RP4_IMG_MAX}" ] || [ "${isz}" -gt $((RP4_BOOTA_SECTORS * 512)) ]; then
+    rp4_loud "BOOT_A size ${isz} not allowed (2048-aligned, <= ${RP4_IMG_MAX}): update refused, nothing written"
+    return 1
+  fi
+
+  # UFS up, boot_a found
+  StartProgress spinner "Loading UFS (boot_a)... "
+  if rp4_ufs_load && rp4_find_boota; then
+    StopProgress "OK"
+  else
+    StopProgress "FAILED"
+    rp4_ufs_unload
+    rp4_loud "cannot reach boot_a: update refused, nothing written"
+    return 1
+  fi
+
+  want="$(sha256sum <"${img}" | cut -d' ' -f1)"
+  cur="$(rp4_sha "${RP4_PART}" "${isz}")"
+  rp4_log "BOOT_A sha256 ${want}; boot_a now ${cur} (first ${isz} B)"
+  if [ "${cur}" = "${want}" ]; then
+    rp4_log "boot_a already holds BOOT_A: not written"
+    RP4PRO_BOOT_A=same
+    rp4_ufs_unload
+    return 0
+  fi
+
+  # back up the range about to be written (rounded up to 1 MiB)
+  blen=$(( (isz + 1048575) / 1048576 * 1048576 ))
+  [ ${blen} -gt $((RP4_BOOTA_SECTORS * 512)) ] && blen=$((RP4_BOOTA_SECTORS * 512))
+  bdir=
+  avail="$(df -k /storage 2>/dev/null | awk '/[0-9]%/{print $4}')"
+  if [ -n "${avail}" ] && [ $((avail * 1024)) -ge $((blen * 2 + 8388608)) ]; then
+    bdir="${RP4_DIR}"
+  else
+    # /flash: only if the KERNEL/SYSTEM swap still fits afterwards (TMP_SIZE and
+    # FLASH_FREE_MIN, both in bytes by now: /init's size check)
+    if [ -n "${TMP_SIZE}" ] && [ $((TMP_SIZE - blen)) -ge "${FLASH_FREE_MIN}" ]; then
+      mount -o remount,rw /flash && mkdir -p /flash/rp4pro && bdir=/flash/rp4pro
+    fi
+  fi
+  if [ -z "${bdir}" ]; then
+    rp4_ufs_unload
+    rp4_loud "no room for the boot_a backup (${blen} B) on /storage or /flash: update refused, nothing written"
+    return 1
+  fi
+  bfile="${bdir}/boot_a.prev.img"
+  StartProgress spinner "Backing up boot_a... "
+  rm -f "${bfile}" "${bfile}.sha256"
+  if dd if="${RP4_PART}" of="${bfile}" bs=1048576 count=$((blen / 1048576)) conv=fsync 2>/dev/null &&
+     [ "$(rp4_size "${bfile}")" = "${blen}" ]; then
+    sync
+    bsha="$(sha256sum <"${bfile}" | cut -d' ' -f1)"
+    rp4_drop_caches "${RP4_PART}"
+    if [ "$(rp4_sha "${RP4_PART}" "${blen}")" = "${bsha}" ]; then
+      echo "${bsha}  boot_a.prev.img" >"${bfile}.sha256"
+      sync
+      StopProgress "OK"
+    else
+      bsha=
+    fi
+  else
+    bsha=
+  fi
+  if [ -z "${bsha}" ]; then
+    StopProgress "FAILED"
+    rp4_ufs_unload
+    rp4_loud "boot_a backup to ${bfile} failed: update refused, nothing written"
+    return 1
+  fi
+  rp4_log "backup ${bfile} (${blen} B) sha256 ${bsha}"
+
+  # write, flush, read back
+  rp4_log "writing BOOT_A to ${RP4_PART}"
+  StartProgress spinner "Writing boot_a... "
+  dd if="${img}" of="${RP4_PART}" bs=1048576 conv=fsync 2>/dev/null
+  rp4_drop_caches "${RP4_PART}"
+  got="$(rp4_sha "${RP4_PART}" "${isz}")"
+  if [ "${got}" = "${want}" ]; then
+    StopProgress "OK"
+    rp4_log "boot_a written and verified (${got})"
+    RP4PRO_BOOT_A=written
+    rp4_ufs_unload
+    return 0
+  fi
+  StopProgress "FAILED"
+  rp4_loud "boot_a READ-BACK MISMATCH: ${got} != ${want}" "restoring the previous boot_a from ${bfile}"
+
+  StartProgress spinner "Restoring boot_a... "
+  dd if="${bfile}" of="${RP4_PART}" bs=1048576 conv=fsync 2>/dev/null
+  rp4_drop_caches "${RP4_PART}"
+  got="$(rp4_sha "${RP4_PART}" "${blen}")"
+  if [ "${got}" = "${bsha}" ]; then
+    StopProgress "OK"
+    rp4_loud "previous boot_a restored and verified (${got})." \
+             "The update was NOT installed: the old KERNEL/SYSTEM stay, kernel and modules match." \
+             "Log: ${RP4_LOG}"
+    RP4PRO_BOOT_A=restored
+  else
+    StopProgress "FAILED"
+    : >"${RP4_DIR}/BOOT_A_DAMAGED" 2>/dev/null
+    rp4_loud "boot_a COULD NOT BE RESTORED (${got} != ${bsha})." \
+             "The update was NOT installed; this boot goes on from RAM." \
+             "Before the next power-off, flash boot_a over USB with the backup:" \
+             "${bfile} (sha256 ${bsha}) or the matching ROCKNIX boot_a image." \
+             "Log: ${RP4_LOG}"
+    RP4PRO_BOOT_A=damaged
+  fi
+  rp4_ufs_unload
+  return 1
+}

@@ -896,6 +896,17 @@ check_update() {
   fi
 
   if [ -d ${UPDATE_DIR}/.tmp ]; then
+    # An update was interrupted (power loss) or did not clean up.  Devices
+    # whose kernel lives outside /flash (device.init UPDATE_RETRY_ONCE=yes)
+    # run it once more, so KERNEL/SYSTEM catch up with an already written
+    # boot partition; a second interruption drops it as before.
+    if [ "${UPDATE_RETRY_ONCE}" = "yes" ] && [ ! -f ${UPDATE_ROOT}/.retried ] &&
+       [ -f "${UPDATE_TAR}" -o -f "${UPDATE_IMG_GZ}" -o -f "${UPDATE_IMG}" ]; then
+      echo "Interrupted update found - running it once more."
+      : >${UPDATE_ROOT}/.retried   # no touch applet in the initramfs busybox
+      rm -rf ${UPDATE_DIR}/.tmp
+      sync
+    else
     # This isn't really a failed update, it's just a failure to clean up after updating.
     #echo "Failed update detected - performing recovery."
     #echo ""
@@ -904,6 +915,7 @@ check_update() {
     sync
     reboot
     #return 0
+    fi
   fi
 
   mkdir -p ${UPDATE_DIR}/.tmp &>/dev/null
@@ -1115,6 +1127,20 @@ check_update() {
     do_cleanup
     StartProgress countdown "Normal startup in 60s... " 60 "NOW"
     return 0
+  fi
+
+  # Device hook (devices/<DEVICE>/device.init): install the boot partition
+  # image an update carries BEFORE KERNEL/SYSTEM, so a failure keeps the
+  # installed pair (kernel and modules stay matched).
+  if type device_update_bootimg >/dev/null 2>&1; then
+    if ! device_update_bootimg "${UPDATE_DIR}"; then
+      echo ""
+      echo "Update NOT installed: the current system is kept."
+      echo ""
+      do_cleanup
+      StartProgress countdown "Normal startup in 60s... " 60 "NOW"
+      return 0
+    fi
   fi
 
   # all ok, update

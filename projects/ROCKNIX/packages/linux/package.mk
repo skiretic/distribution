@@ -47,20 +47,22 @@ case ${DEVICE} in
     ;;
   MT6893)
     # Retroid Pocket 4 Pro.  The kernel is the local rp4pro tree (MT6891-Mainline
-    # based 7.3.4), branch rp4pro-rocknix37c = rp4pro-boot37c (image 37c = image 36
+    # based 7.3.4), branch rp4pro-rocknix37d = rp4pro-boot37c (image 37c = image 36
     # + MT6360 charge limits from the battery node and the TCPM source + the full
-    # SGM41513 driver in its safe state) with no ROCKNIX-only commit: the board
-    # tree is image 37c's own.  It is not published, so it comes from a local
+    # SGM41513 driver in its safe state) + one ROCKNIX-only commit: the UFS RO lock
+    # with ONE compiled-in write window on boot_a (SCSI_UFS_RP4PRO_BOOTA_WINDOW), so
+    # the initramfs can install the boot_a image of an update (device.init).  The
+    # board tree is image 37c's own.  It is not published, so it comes from a local
     # tarball made with git archive (the build copies it, .git excluded):
-    #   git -C /Volumes/rp4build/mt6891-linux archive --format=tar --prefix=linux/ rp4pro-rocknix37c \
-    #     | gzip -n > /Volumes/rp4build/rocknix37c-work/linux-mt6893-rocknix37c.tar.gz
+    #   git -C /Volumes/rp4build/mt6891-linux archive --format=tar --prefix=linux/ rp4pro-rocknix37d \
+    #     | gzip -n > /Volumes/rp4build/rocknix37d-work/linux-mt6893-rocknix37d.tar.gz
     # MT6893_KERNEL_TARBALL overrides the path; MT6893_KERNEL_VERSION names the
-    # build dir (use the commit, e.g. "rp4pro-rocknix37c-2505c6b98bad").
+    # build dir (use the commit, e.g. "rp4pro-rocknix37d-47be50319bd7").
     # ROCKNIX's generic mainline/7.3 patches are not applied: they are not needed
     # here and two of them do not apply to this tree;
     # devices/MT6893/patches/linux/*.patch still apply.
-    PKG_VERSION="${MT6893_KERNEL_VERSION:-rp4pro-rocknix37c}"
-    PKG_URL="file://${MT6893_KERNEL_TARBALL:-/Volumes/rp4build/rocknix37c-work/linux-mt6893-rocknix37c.tar.gz}"
+    PKG_VERSION="${MT6893_KERNEL_VERSION:-rp4pro-rocknix37d}"
+    PKG_URL="file://${MT6893_KERNEL_TARBALL:-/Volumes/rp4build/rocknix37d-work/linux-mt6893-rocknix37d.tar.gz}"
     PKG_SHA256=""
     PKG_PATCH_DIRS="${DEVICE}"
     # perf from this tree is untested with the ROCKNIX toolchain
