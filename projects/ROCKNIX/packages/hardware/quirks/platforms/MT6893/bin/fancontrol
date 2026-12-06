@@ -1,197 +1,125 @@
-#!/bin/sh
+#!/bin/bash
 # SPDX-License-Identifier: GPL-2.0
-# Copyright (C) 2026 ROCKNIX (https://github.com/ROCKNIX)
+# Retroid Pocket 4 Pro fan, stock's modes (rp4pro research/fan-thermal.md a):
+# stock's RP3Settings sets a fixed duty per mode and only SMART follows a
+# temperature, the board NTC (not the die), every 5 s:
+#   off 0 | QUIET 30 % (77) | SPORT 50 % (128) | CUSTOM 71 % (182, settable) |
+#   SMART: 30 % below 65 C, (T - 35) % from 65 C, 75 % from 110 C (board NTC).
+# Coupled to the performance mode as stock's FanTile: Normal -> off,
+# Performance -> QUIET, High -> SPORT.
+#
+# EmulationStation offers fixed cooling profiles; on this device they mean:
+#   auto (default) -> stock coupling: the mode follows the performance mode
+#                     (/run/rp4pro/perfmode: normal off, performance quiet,
+#                     high sport, powersave off)
+#   quiet          -> QUIET 30 %
+#   moderate       -> SMART (board NTC curve)
+#   aggressive     -> SPORT 50 %
+#   custom         -> CUSTOM: FAN_PWM from /storage/.config/fancontrol.conf
+#                     (0..255, default 182 = stock's 71 %; 0 = off)
+# Stock's own names work as well if set by hand (cooling.profile=off, sport,
+# smart).  Per-game profiles work as on any ROCKNIX device (runemu restarts
+# this service).
+#
+# The kernel's 90 C emergency trip always wins (pwm-fan rp4pro change: duty =
+# max(pwm1, cooling floor)), also over "off", and the duty returns to pwm1 when
+# it clears.  In suspend pwm-fan powers the fan down itself.  On exit the fan is
+# left at QUIET (the kernel's boot duty).
 
 . /etc/profile
 
 DEBUG=false
-sleep 1 && COOLING_PROFILE=$(get_setting "cooling.profile")
-FAN_PWM="${DEVICE_PWM_FAN}"
-FAN_ENABLE="${DEVICE_PWM_FAN}_enable"
-FAN_MODE="${DEVICE_FAN_ENABLE_MODE:-2}"
+[ "$(get_setting system.loglevel)" = "verbose" ] && DEBUG=true
 
-# Profile = trip temps
-TRIPS_AGGRESSIVE="40000 48000 55000 61000 66000 71000"
-TRIPS_MODERATE="45000 55000 62000 68000 73000 78000"
-TRIPS_QUIET="52000 62000 69000 75000 80000 85000"
+FAN_PWM="${DEVICE_PWM_FAN:-$(ls /sys/class/hwmon/hwmon*/pwm1 2>/dev/null | head -n1)}"
+FAN_ENABLE="${FAN_PWM}_enable"
+FAN_MODE="${DEVICE_FAN_ENABLE_MODE:-3}"
+PERFMODE_FILE="${RP4PRO_PERFMODE_FILE:-/run/rp4pro/perfmode}"
+THERMAL="${RP4PRO_THERMAL_DIR:-/sys/class/thermal}"
+PERIOD="${RP4PRO_FAN_PERIOD:-5}"
 
-# Fallback PWM curve
-FB_SPEEDS=(255 204 179 153 128 102 77 51 0)
-FB_AGGRESSIVE=(72000 68000 64000 60000 56000 52000 46000 40000 0)
-FB_MODERATE=(78000 74000 70000 66000 62000 57000 50000 43000 0)
-FB_QUIET=(84000 80000 76000 72000 67000 62000 55000 47000 0)
+QUIET=77
+SPORT=128
+CUSTOM_DEFAULT=182
 
-HYSTERESIS=5000
+COOLING_PROFILE=$(get_setting "cooling.profile")
+[ -n "${COOLING_PROFILE}" ] || COOLING_PROFILE=auto
 
-function set_control() {
-  log $0 "Set fan control to ${1}"
-  if [ -e "${FAN_ENABLE}" ]
-  then
-    echo ${1} >"${FAN_ENABLE}"
-  fi
-}
-
-# Thermal zone the device tree binds the fan to
-function fan_zone() {
-  local zone cdev
-  for zone in /sys/class/thermal/thermal_zone*
-  do
-    for cdev in "${zone}"/cdev*
-    do
-      [ -e "${cdev}/type" ] || continue
-      if [ "$(cat "${cdev}/type" 2>/dev/null)" = "pwm-fan" ]
-      then
-        echo "${zone}"
-        return 0
-      fi
-    done
+board_zone() {
+  local z
+  for z in "${THERMAL}"/thermal_zone*; do
+    case "$(cat "${z}/type" 2>/dev/null)" in
+      board*) echo "${z}/temp"; return 0 ;;
+    esac
   done
   return 1
 }
 
-function active_trips() {
-  local zone="${1}" f idx
-  for f in "${zone}"/trip_point_*_type
-  do
-    [ -e "${f}" ] || continue
-    [ "$(cat "${f}" 2>/dev/null)" = "active" ] || continue
-    idx="${f##*/trip_point_}"
-    echo "${idx%_type}"
-  done | sort -n
+# stock SMART: duty % from the board temperature in C (b.java:349-362)
+smart_pwm() {
+  local t pct
+  t=$(cat "${BOARD_TEMP}" 2>/dev/null)
+  [ -n "${t}" ] || { echo ${QUIET}; return; }
+  t=$(( t / 1000 ))
+  if (( t < 65 )); then pct=30
+  elif (( t < 110 )); then pct=$(( t - 35 ))
+  else pct=75
+  fi
+  echo $(( (pct * 255 + 50) / 100 ))
 }
 
-function set_trips() {
-  local zone="${1}" temps="${2}" idx
-  set -- ${temps}
-  for idx in $(active_trips "${zone}")
-  do
-    [ -n "${1}" ] || break
-    $DEBUG && log $0 "trip_point_${idx}_temp = ${1}"
-    echo "${1}" >"${zone}/trip_point_${idx}_temp" 2>/dev/null
-    shift
-  done
+# stock coupling (MtkSystemUI FanTile): Normal off, Performance QUIET, High SPORT
+auto_pwm() {
+  case "$(cat "${PERFMODE_FILE}" 2>/dev/null)" in
+    performance) echo ${QUIET} ;;
+    high) echo ${SPORT} ;;
+    *) echo 0 ;;
+  esac
 }
 
-function zone_mode() {
-  [ -n "${FAN_ZONE}" ] && [ -e "${FAN_ZONE}/mode" ] || return 0
-  echo "${1}" >"${FAN_ZONE}/mode" 2>/dev/null
+want_pwm() {
+  case "${COOLING_PROFILE}" in
+    off) echo 0 ;;
+    quiet) echo ${QUIET} ;;
+    aggressive|sport) echo ${SPORT} ;;
+    moderate|smart) smart_pwm ;;
+    custom) echo ${CUSTOM_PWM} ;;
+    *) auto_pwm ;;
+  esac
 }
 
-# Hand the fan back to the kernel rather than switching it off
-function cleanup() {
-  set_control ${FAN_MODE} >/dev/null 2>&1
-  zone_mode enabled
+cleanup() {
+  echo ${QUIET} >"${FAN_PWM}" 2>/dev/null
   exit 0
 }
-
 trap cleanup SIGHUP SIGINT SIGQUIT SIGABRT SIGTERM
 
-FAN_ZONE="$(fan_zone)"
+if [ -z "${FAN_PWM}" ] || [ ! -e "${FAN_PWM}" ]; then
+  log $0 "no pwm1 found, nothing to control"
+  exit 0
+fi
 
-# The fan is hard disabled at enable=0 and ignores every pwm1 write
-set_control ${FAN_MODE} >/dev/null 2>&1
-
-log $0 "Setting profile to ${COOLING_PROFILE}"
-
-if [ "${COOLING_PROFILE}" = "custom" ]
-then
-  if [ -e "/storage/.config/fancontrol.conf" ]
-  then
-    log $0 "Loading configuration file" 2>/dev/null
-    source /storage/.config/fancontrol.conf
-    if [ ! $? = 0 ]
-    then
-      WARN="Custom fan profile could not be loaded, defaulting to moderate."
-      log $0 "${WARN}"
-      COOLING_PROFILE="moderate"
-      set_setting cooling.profile moderate
-    fi
+CUSTOM_PWM=${CUSTOM_DEFAULT}
+if [ "${COOLING_PROFILE}" = "custom" ] && [ -r /storage/.config/fancontrol.conf ]; then
+  FAN_PWM_CONF=$(sed -n 's/^FAN_PWM=\([0-9]*\).*/\1/p' /storage/.config/fancontrol.conf | tail -n1)
+  if [ -n "${FAN_PWM_CONF}" ] && (( FAN_PWM_CONF <= 255 )); then
+    CUSTOM_PWM=${FAN_PWM_CONF}
   else
-    WARN="Custom fan profile selected but fancontrol.conf not found, defaulting to moderate."
-    log $0 "${WARN}"
-    COOLING_PROFILE="moderate"
-    set_setting cooling.profile moderate
+    log $0 "custom profile: no FAN_PWM=0..255 in /storage/.config/fancontrol.conf, using ${CUSTOM_DEFAULT}"
   fi
 fi
 
-# A custom profile brings its own speeds/temps
-if [ "${COOLING_PROFILE}" = "custom" ]
-then
-  if [ -n "${FAN_ZONE}" ]
-  then
-    log $0 "Custom profile, taking the fan from $(cat ${FAN_ZONE}/type)"
-    zone_mode disabled
+BOARD_TEMP=$(board_zone)
+[ -e "${FAN_ENABLE}" ] && echo ${FAN_MODE} >"${FAN_ENABLE}" 2>/dev/null
+log $0 "profile ${COOLING_PROFILE} (board sensor ${BOARD_TEMP:-none})"
+
+LAST=""
+while true; do
+  PWM=$(want_pwm)
+  if [ "${PWM}" != "${LAST}" ]; then
+    echo ${PWM} >"${FAN_PWM}" 2>/dev/null && LAST=${PWM}
+    $DEBUG && log $0 "pwm1 ${PWM}"
   fi
-else
-  case "${COOLING_PROFILE}" in
-    aggressive)
-      TRIPS="${TRIPS_AGGRESSIVE}"
-      SPEEDS=("${FB_SPEEDS[@]}")
-      TEMPS=("${FB_AGGRESSIVE[@]}")
-      ;;
-    quiet)
-      TRIPS="${TRIPS_QUIET}"
-      SPEEDS=("${FB_SPEEDS[@]}")
-      TEMPS=("${FB_QUIET[@]}")
-      ;;
-    *)
-      TRIPS="${TRIPS_MODERATE}"
-      SPEEDS=("${FB_SPEEDS[@]}")
-      TEMPS=("${FB_MODERATE[@]}")
-      ;;
-  esac
-
-  if [ -n "${FAN_ZONE}" ]
-  then
-    log $0 "Fan driven by $(cat ${FAN_ZONE}/type), setting trips to ${TRIPS}"
-    set_trips "${FAN_ZONE}" "${TRIPS}"
-    zone_mode enabled
-    exit 0
-  fi
-
-  log $0 "No thermal zone drives the fan, falling back to pwm control."
-fi
-
-log $0 "Enabling fan control."
-
-LASTINDEX=""
-while true
-do
-  CPU_TEMP=$(awk '{total += $1; count++} END {printf "%d", total/count}' ${DEVICE_TEMP_SENSOR})
-  $DEBUG && log $0 "CPU TEMP: ${CPU_TEMP}" 2>/dev/null
-  INDEX=0
-  for TEMP in "${TEMPS[@]}"
-  do
-    if (( "${CPU_TEMP}" > "${TEMP}" ))
-    then
-      break
-    fi
-    INDEX=$(( $INDEX + 1 ))
-  done
-
-  if [ -n "${LASTINDEX}" ]
-  then
-    if (( ${INDEX} > ${LASTINDEX} ))
-    then
-      if (( "${CPU_TEMP}" > ${TEMPS[${LASTINDEX}]} - ${HYSTERESIS} ))
-      then
-        INDEX=${LASTINDEX}
-      else
-        INDEX=$(( ${LASTINDEX} + 1 ))
-      fi
-    elif (( ${INDEX} < ${LASTINDEX} - 2 ))
-    then
-      INDEX=$(( ${LASTINDEX} - 2 ))
-    fi
-  fi
-
-  FSPEED=${SPEEDS[${INDEX}]}
-  if [ ! "${LASTSPEED}" = "${FSPEED}" ]
-  then
-    $DEBUG && log $0 "Setting PWM FAN to ${FSPEED} (${TEMPS[${INDEX}]})" 2>/dev/null
-    echo ${FSPEED} >${FAN_PWM}
-    LASTSPEED=${FSPEED}
-  fi
-  LASTINDEX=${INDEX}
-  sleep 3
+  sleep ${PERIOD} &
+  wait $!
 done
