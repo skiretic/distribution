@@ -1,0 +1,161 @@
+#!/usr/bin/python3 -I
+"""rp4pro-powerkey: the power key suspends the Retroid Pocket 4 Pro, and the
+press that woke it is ignored.
+
+Why: logind (ROCKNIX default HandlePowerKey=suspend) acts on every key-down.
+On this handheld the press that wakes it from s2idle also reaches user space
+after resume (image 28 and 36 on hardware, LOG 2026-12-05), so a key-down
+handler suspends again right away.  This daemon replaces logind's handling
+(50-rp4pro-powerkey.conf sets HandlePowerKey=ignore):
+
+- short press (released within LONG_S) -> `systemctl suspend` on RELEASE, so
+  the key is up before the system sleeps (a release IRQ after suspend entry
+  would wake it again at once);
+- the press that woke the device is ignored: the sleep hooks
+  (quirks MT6893 sleep.d pre/post 001-rp4pro-powerkey) touch
+  /run/rp4pro/sleep-pre and /run/rp4pro/sleep-post; a key-down whose kernel
+  timestamp lies after sleep-pre and before sleep-post + GUARD_S belongs to
+  the wake-up and is dropped together with its release.  The kernel timestamp
+  (CLOCK_REALTIME, evdev's default, same clock as the files' mtime) is used,
+  so it does not matter when this process gets to read the event;
+- long press (held LONG_S or more): nothing here, as ROCKNIX's logind default
+  (HandlePowerKeyLongPress=ignore); the PMIC's own long-press reset stays.
+
+Stdlib only (no python evdev on ROCKNIX).  Reads every input device that
+reports KEY_POWER (the MT6359 PMIC keys); never grabs them.
+Test: tools/rocknix36/powerkey-test.py (offline, crafted events).
+"""
+import os, select, struct, subprocess, sys, time
+
+KEY_POWER = 116
+EV_KEY = 1
+LONG_S = float(os.environ.get("RP4PRO_POWERKEY_LONG_S", "2.0"))
+GUARD_S = float(os.environ.get("RP4PRO_POWERKEY_GUARD_S", "1.0"))
+RUN = os.environ.get("RP4PRO_RUN_DIR", "/run/rp4pro")
+SYS_INPUT = os.environ.get("RP4PRO_SYS_INPUT", "/sys/class/input")
+DEV_INPUT = os.environ.get("RP4PRO_DEV_INPUT", "/dev/input")
+SUSPEND = os.environ.get("RP4PRO_SUSPEND_CMD", "systemctl suspend").split()
+EVFMT = "llHHi"                 # struct input_event on 64-bit: timeval, type, code, value
+EVSIZE = struct.calcsize(EVFMT)
+
+
+def log(msg):
+    print("rp4pro-powerkey: " + msg, flush=True)
+
+
+def has_key_power(evname):
+    """capabilities/key is a list of hex longs, most significant first."""
+    try:
+        with open(os.path.join(SYS_INPUT, evname, "device/capabilities/key")) as f:
+            words = f.read().split()
+    except OSError:
+        return False
+    bits = 64
+    idx = KEY_POWER // bits
+    if idx >= len(words):
+        return False
+    return bool(int(words[len(words) - 1 - idx], 16) >> (KEY_POWER % bits) & 1)
+
+
+def find_devices():
+    out = []
+    try:
+        names = sorted(os.listdir(SYS_INPUT))
+    except OSError:
+        return out
+    for n in names:
+        if n.startswith("event") and has_key_power(n):
+            out.append(os.path.join(DEV_INPUT, n))
+    return out
+
+
+def mtime(name):
+    try:
+        return os.stat(os.path.join(RUN, name)).st_mtime
+    except OSError:
+        return None
+
+
+def is_wake_press(t):
+    """True if a key-down at time t belongs to a suspend/resume cycle."""
+    pre, post = mtime("sleep-pre"), mtime("sleep-post")
+    if pre is None or t < pre:
+        return False
+    if post is None or post < pre:      # sleep-pre newer: suspend in progress (or resume hooks not done yet)
+        return True
+    return t <= post + GUARD_S
+
+
+class Key:
+    def __init__(self):
+        self.down_t = None
+        self.ignore = False
+
+    def event(self, t, value):
+        """Returns 'suspend', 'ignored', 'long' or None."""
+        if value == 1:                  # key down
+            self.down_t = t
+            self.ignore = is_wake_press(t)
+            return "ignored" if self.ignore else None
+        if value == 0:                  # key up
+            if self.down_t is None:     # release without a press we saw: e.g. the wake release
+                return "ignored"
+            held, ign = t - self.down_t, self.ignore
+            self.down_t, self.ignore = None, False
+            if ign or is_wake_press(t - held):
+                return "ignored"
+            if held >= LONG_S:
+                return "long"
+            return "suspend"
+        return None                     # 2 = autorepeat
+
+
+def main():
+    paths = []
+    for _ in range(60):                 # PMIC keys probe early; wait up to 30 s anyway
+        paths = find_devices()
+        if paths:
+            break
+        time.sleep(0.5)
+    if not paths:
+        log("no input device with KEY_POWER; exiting")
+        return 1
+    fds = {}
+    for p in paths:
+        try:
+            fds[os.open(p, os.O_RDONLY)] = p
+        except OSError as e:
+            log("cannot open %s: %s" % (p, e))
+    if not fds:
+        return 1
+    log("watching %s (long press %.1f s, wake guard %.1f s)" % (" ".join(fds.values()), LONG_S, GUARD_S))
+    keys = {fd: Key() for fd in fds}
+    while True:
+        r, _, _ = select.select(list(fds), [], [])
+        for fd in r:
+            data = os.read(fd, EVSIZE * 64)
+            for off in range(0, len(data) - EVSIZE + 1, EVSIZE):
+                sec, usec, typ, code, value = struct.unpack_from(EVFMT, data, off)
+                if typ != EV_KEY or code != KEY_POWER:
+                    continue
+                t = sec + usec / 1e6
+                res = keys[fd].event(t, value)
+                if res == "suspend":
+                    log("short press -> suspend")
+                    # start the guard now: a second press while the suspend
+                    # is being prepared also belongs to this cycle
+                    try:
+                        os.makedirs(RUN, exist_ok=True)
+                        with open(os.path.join(RUN, "sleep-pre"), "a"):
+                            os.utime(os.path.join(RUN, "sleep-pre"))
+                    except OSError:
+                        pass
+                    subprocess.run(SUSPEND)
+                elif res == "ignored" and value == 1:
+                    log("press at %.3f belongs to a suspend/resume: ignored" % t)
+                elif res == "long":
+                    log("long press: no action (ROCKNIX default)")
+
+
+if __name__ == "__main__":
+    sys.exit(main())
