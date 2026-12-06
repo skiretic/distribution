@@ -1,11 +1,12 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0
-# MT6893 (Retroid Pocket 4 Pro) mixer routing for card "rp4pro" (from the
-# rp4pro rootfs script rp4-audio-defaults).  The hardware is set to the
-# owner-chosen speaker maximum (Headset Volume index 11, ADDA_DL_GAIN at the
-# driver default 63311: louder steps rattle the speakers) and PipeWire's
-# volume scales below that.  Speakers Switch follows the ACCDET jack
-# kcontrol "Headphones Jack" when the kernel has it.
+# MT6893 (Retroid Pocket 4 Pro) mixer routing for card "rp4pro" at boot,
+# before PipeWire starts.  The UCM2 config (/usr/share/alsa/ucm2/conf.d/rp4pro)
+# sets the same values when WirePlumber activates its Speaker / Headphones
+# device.  Speakers: my chosen hardware maximum, Headset Volume index 11 with
+# ADDA_DL_GAIN at the driver default 63311 (louder steps rattle the speakers);
+# headphones: index 18, 63311.  PipeWire's volume scales below that.
+# Speakers Switch follows the ACCDET jack kcontrol "Headphones Jack".
 
 CARD=rp4pro
 i=0
@@ -22,12 +23,15 @@ set_ctl 'ADDA_DL_CH1 DL1_CH1' 1
 set_ctl 'ADDA_DL_CH2 DL1_CH2' 1
 set_ctl 'DAC In Mux' 'Normal Path'
 set_ctl 'HP Mux' 'Audio Playback'
-set_ctl 'Headset Volume' 11,11
 set_ctl 'ADDA_DL_GAIN' 63311
 
 JACK=$(amixer -c ${CARD} cget name='Headphones Jack' 2>/dev/null | sed -n 's/^ *: values=//p' | tail -1)
 if [ "${JACK}" = "on" ]; then
   set_ctl 'Speakers Switch' off
+  set_ctl 'Headset Volume' 18,18
+  set_ctl 'Headphones Switch' on
 else
+  set_ctl 'Headphones Switch' off
+  set_ctl 'Headset Volume' 11,11
   set_ctl 'Speakers Switch' on
 fi
