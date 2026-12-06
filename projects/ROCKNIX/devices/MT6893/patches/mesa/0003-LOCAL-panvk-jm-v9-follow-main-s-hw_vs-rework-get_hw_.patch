@@ -1,0 +1,88 @@
+From a0fc61d0155804cbf16c14cee5f067d55d8bf440 Mon Sep 17 00:00:00 2001
+From: scratch <scratch@localhost>
+Date: Sat, 5 Dec 2026 22:43:29 -0500
+Subject: [PATCH 3/6] LOCAL: panvk/jm/v9: follow main's hw_vs rework
+ (get_hw_vs, hw_vs.push_uniforms)
+
+---
+ src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c | 16 ++++++++--------
+ 1 file changed, 8 insertions(+), 8 deletions(-)
+
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+index 7dfc025c60e..c7202aea40a 100644
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+@@ -350,7 +350,7 @@ emit_varying_descs(const struct panvk_cmd_buffer *cmdbuf,
+                    struct mali_attribute_packed *descs)
+ {
+    const struct panvk_shader_variant *vs =
+-      panvk_shader_hw_variant(cmdbuf->state.gfx.vs.shader);
++      get_hw_vs(cmdbuf);
+    const struct panvk_shader_variant *fs =
+       panvk_shader_only_variant(get_fs(cmdbuf));
+ 
+@@ -798,7 +798,7 @@ panvk_draw_prepare_varyings(struct panvk_cmd_buffer *cmdbuf,
+ {
+ #if PAN_ARCH == 9
+    const struct panvk_shader_variant *vs =
+-      panvk_shader_hw_variant(cmdbuf->state.gfx.vs.shader);
++      get_hw_vs(cmdbuf);
+    const struct vk_input_assembly_state *ia =
+       &cmdbuf->vk.dynamic_graphics_state.ia;
+    bool writes_point_size =
+@@ -1629,7 +1629,7 @@ panvk_draw_prepare_idvs_job(struct panvk_cmd_buffer *cmdbuf,
+ #if PAN_ARCH == 9
+    struct panvk_shader_desc_state *vs_desc_state = &cmdbuf->state.gfx.vs.desc;
+    const struct panvk_shader_variant *vs =
+-      panvk_shader_hw_variant(cmdbuf->state.gfx.vs.shader);
++      get_hw_vs(cmdbuf);
+    const struct panvk_shader_variant *fs =
+       panvk_shader_only_variant(get_fs(cmdbuf));
+    bool secondary_shader = vs->info.vs.secondary_enable && fs != NULL;
+@@ -1684,7 +1684,7 @@ panvk_draw_prepare_idvs_job(struct panvk_cmd_buffer *cmdbuf,
+       cfg.shader = panvk_priv_mem_dev_addr(
+          draw->info.prim == MESA_PRIM_POINTS ? vs->spds.pos_points
+                                              : vs->spds.pos_triangles);
+-      cfg.fau = cmdbuf->state.gfx.vs.push_uniforms;
++      cfg.fau = cmdbuf->state.gfx.hw_vs.push_uniforms;
+       cfg.fau_count = vs->fau.total_count;
+    }
+ 
+@@ -1693,7 +1693,7 @@ panvk_draw_prepare_idvs_job(struct panvk_cmd_buffer *cmdbuf,
+          cfg.resources = vs_desc_state->res_table;
+          cfg.thread_storage = draw->tls;
+          cfg.shader = panvk_priv_mem_dev_addr(vs->spds.var);
+-         cfg.fau = cmdbuf->state.gfx.vs.push_uniforms;
++         cfg.fau = cmdbuf->state.gfx.hw_vs.push_uniforms;
+          cfg.fau_count = vs->fau.total_count;
+       }
+    }
+@@ -2179,7 +2179,7 @@ panvk_cmd_draw_indirect(struct panvk_cmd_buffer *cmdbuf,
+ {
+ #if PAN_ARCH == 9
+    const struct panvk_shader_variant *vs =
+-      panvk_shader_hw_variant(cmdbuf->state.gfx.vs.shader);
++      get_hw_vs(cmdbuf);
+    VkResult result;
+ 
+    /* If there's no vertex shader, we can skip the draw. */
+@@ -2219,14 +2219,14 @@ panvk_cmd_draw_indirect(struct panvk_cmd_buffer *cmdbuf,
+       uint64_t first_instance_sysval = 0x8ull << 60;
+       if (shader_uses_sysval(vs, graphics, vs.first_vertex)) {
+          first_vertex_sysval =
+-            cmdbuf->state.gfx.vs.push_uniforms +
++            cmdbuf->state.gfx.hw_vs.push_uniforms +
+             shader_remapped_sysval_offset(
+                vs, sysval_offset(graphics, vs.first_vertex));
+       }
+ 
+       if (shader_uses_sysval(vs, graphics, vs.base_instance)) {
+          first_instance_sysval =
+-            cmdbuf->state.gfx.vs.push_uniforms +
++            cmdbuf->state.gfx.hw_vs.push_uniforms +
+             shader_remapped_sysval_offset(
+                vs, sysval_offset(graphics, vs.base_instance));
+       }
+-- 
+2.56.1
+

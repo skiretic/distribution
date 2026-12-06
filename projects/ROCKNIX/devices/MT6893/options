@@ -1,7 +1,7 @@
 ################################################################################
 # setup device defaults
 # MT6893 = MediaTek Dimensity 1100 (MT6891 SKU on the Retroid Pocket 4 Pro):
-# 4x Cortex-A78 + 4x Cortex-A55, Mali-G77 MC9 (panfrost, GLES 3.1, no Vulkan).
+# 4x Cortex-A78 + 4x Cortex-A55, Mali-G77 MC9 (panfrost: GLES 3.1, PanVK v9).
 # Kernel: the local rp4pro 7.3.4 tree (see packages/linux/package.mk, MT6893).
 # Boot: MediaTek LK boots boot_a (Android boot image v2); the FAT ROCKNIX
 # partition carries KERNEL/SYSTEM as usual, and bootloader/ builds the boot_a
@@ -50,11 +50,12 @@
   # For maximum cross compatbility
     PREFER_GLES="yes"
 
-  # VULKAN_SUPPORT: no PanVK for Valhall v9 (G77)
-    VULKAN_SUPPORT="no"
+  # VULKAN_SUPPORT: PanVK on Valhall v9 (G77) from the Mesa snapshot in
+  # packages/graphics/mesa (MT6893 case) plus devices/MT6893/patches/mesa
+    VULKAN_SUPPORT="yes"
 
   # Vulkan implementation to use (vulkan-loader / no)
-    VULKAN="no"
+    VULKAN="vulkan-loader"
 
   # Battery percentage daemon; on this device it runs in "pmic" mode on the
   # kernel's rp4pro_battery capacity (quirk 011-rp4pro-defaults)

@@ -1,0 +1,47 @@
+From 2a97b578f4e332766d30203ce0996d860ecca4c3 Mon Sep 17 00:00:00 2001
+From: skiretic <110794507+skiretic@users.noreply.github.com>
+Date: Sun, 6 Dec 2026 10:20:53 -0500
+Subject: [PATCH 6/6] LOCAL: panvk/jm/v9: zero the malloc vertex job before
+ packing it
+
+The VARYING shader environment of a MALLOC_VERTEX job was only packed
+when the draw has a secondary (varying) shader, and the 40 bytes between
+the TILER and SCISSOR sections are never packed. Command-buffer
+descriptor memory is recycled from earlier command buffers without being
+cleared, so a draw without a varying shader (VS without varyings, e.g.
+vk_meta clears, or a draw whose fragment shader is not required, e.g.
+depth/stencil-only passes) carried the shader and resource-table
+pointers of whatever job used that address before. pandecode decodes the
+section unconditionally and trips over them (garbage resource entry
+0x6000000019 = a stale table now holding a 96-byte UBO descriptor); on
+the G77 this matches the js=1 DATA_INVALID_FAULTs at recycled offsets.
+The GL driver's v9 path writes this section as zeros.
+
+Clear the whole job right after allocating it.
+---
+ src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+index 873da4b0982..deb6add5af3 100644
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+@@ -1657,6 +1657,15 @@ panvk_draw_prepare_idvs_job(struct panvk_cmd_buffer *cmdbuf,
+    if (!ptr.gpu)
+       return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+ 
++   /* LOCAL: command-buffer descriptor memory is recycled from earlier
++    * command buffers and is not zeroed. Not every byte of the job is packed
++    * below (the VARYING shader environment when there is no secondary
++    * shader, and the padding between TILER and SCISSOR), so without this the
++    * job carries a stale shader/resource-table pointer from whatever was at
++    * this address before. Clear it, as the GL driver's v9 path ends up doing
++    * for the VARYING section. */
++   memset(ptr.cpu, 0, pan_size(MALLOC_VERTEX_JOB));
++
+    util_dynarray_append(&batch->jobs, ptr.cpu);
+    draw->jobs.idvs = ptr;
+ 
+-- 
+2.56.1
+
