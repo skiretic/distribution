@@ -1,0 +1,56 @@
+#!/bin/sh
+# rp4pro-wireless: power up the MT6893 connsys Wi-Fi and Bluetooth (vendor gen4m
+# stack, modules of the rp4pro kernel) so that NetworkManager/iwd find wlan0
+# and BlueZ finds hci0.  Port of the test system's rp4-wireless "start"
+# (tools/rootfs-overlay/usr/local/sbin/rp4-wireless, rp4pro repo), the sequence
+# that works on images 17-36:
+#   conninfra -> connfem -> wmt_chrdev_wifi -> wlan_drv_gen4m_6893 autopower=0,
+#   echo 1 > /dev/wmtWifi (power on + firmware) -> wlan0, then btif_drv ->
+#   bt_drv_6893 -> hci0.
+# Firmware + nvram: the private mt6893-firmware package (never in a public
+# repo).  Country: wifi.cfg ("Country US") read by the driver at power-on;
+# the image-36 driver ignores cfg80211 hints, so ROCKNIX wifictl's
+# `iw reg set` cannot dead-lock rtnl (wifi-bt.md s13, kernel 5856f352c).
+# Kill switch: /storage/.config/rp4pro/no-wireless (nothing is loaded).
+# Never fatal: every failure is logged (journal + kmsg), exit 0.
+log() { echo "rp4pro-wireless: $*"; echo "rp4pro-wireless: $*" > /dev/kmsg 2>/dev/null; }
+step() {
+	log "modprobe $*"
+	timeout 60 modprobe "$@" || { log "FAILED: modprobe $* (rc $?)"; return 1; }
+}
+waitfor() { # path seconds
+	i=0
+	while [ ! -e "$1" ] && [ $i -lt $(($2 * 2)) ]; do sleep 0.5; i=$((i + 1)); done
+	[ -e "$1" ]
+}
+if [ -e /storage/.config/rp4pro/no-wireless ]; then
+	log "kill switch /storage/.config/rp4pro/no-wireless present: nothing loaded"
+	exit 0
+fi
+if [ ! -e /usr/lib/firmware/WIFI_RAM_CODE_soc3_0_1a_1.bin ]; then
+	log "vendor Wi-Fi firmware missing (image built without MT6893_FIRMWARE_DIR): nothing loaded"
+	exit 0
+fi
+wifi_on() {
+	step conninfra || return 1
+	step connfem || return 1
+	step wmt_chrdev_wifi || return 1
+	step wlan_drv_gen4m_6893 autopower=0 || return 1
+	waitfor /dev/wmtWifi 10 || { log "FAILED: no /dev/wmtWifi"; return 1; }
+	log "power on: echo 1 > /dev/wmtWifi"
+	timeout 60 sh -c 'echo 1 > /dev/wmtWifi' || log "echo 1 > /dev/wmtWifi returned $?"
+	waitfor /sys/class/net/wlan0 30 || { log "FAILED: no wlan0 after 30 s"; return 1; }
+	log "wlan0 up: $(ls /sys/class/net | tr '\n' ' ')"
+}
+bt_on() {
+	step btif_drv || return 1
+	step bt_drv_6893 || return 1
+	if waitfor /sys/class/bluetooth/hci0 15; then
+		log "hci0 present"
+	else
+		log "no hci0 after 15 s"
+	fi
+}
+wifi_on || log "Wi-Fi not up"
+bt_on || log "Bluetooth not up"
+exit 0
