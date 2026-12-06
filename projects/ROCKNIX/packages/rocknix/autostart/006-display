@@ -11,6 +11,12 @@ tocon "Configuring display..."
 BRIGHTNESS_1=$(get_setting display.brightness)
 DEFAULT_BRIGHTNESS="10"
 MIN_BRIGHTNESS="5"
+# device map (e.g. MT6893: stock default 40 %, lowest 0 % = level 1)
+if [ -r /usr/share/rocknix/brightness.conf ]; then
+  . /usr/share/rocknix/brightness.conf
+  DEFAULT_BRIGHTNESS="${BRIGHTNESS_DEFAULT_PERCENT:-${DEFAULT_BRIGHTNESS}}"
+  MIN_BRIGHTNESS="${BRIGHTNESS_MIN_PERCENT:-${MIN_BRIGHTNESS}}"
+fi
 
 if [ -z "${BRIGHTNESS_1}" ] || [ "${BRIGHTNESS_1}" -lt "${MIN_BRIGHTNESS}" ]; then
     BRIGHTNESS_1="${DEFAULT_BRIGHTNESS}"
