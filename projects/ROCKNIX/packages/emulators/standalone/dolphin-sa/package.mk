@@ -41,6 +41,13 @@ else
   GRENDERER="OGL"
 fi
 
+# Mali-G77: Vulkan (PanVK v9) is untested with Dolphin; keep OpenGL ES.
+case ${DEVICE} in
+  MT6893)
+    GRENDERER="OGL"
+    ;;
+esac
+
 # Every device builds both frontends: nogui plays games, Qt provides the settings
 # UI from the Tools menu. RetroAchievements lives in Core (AchievementManager) and
 # is driven entirely by RetroAchievements.ini, so it is not tied to either one.

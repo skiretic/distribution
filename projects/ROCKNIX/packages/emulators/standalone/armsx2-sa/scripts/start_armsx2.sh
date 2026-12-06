@@ -230,4 +230,29 @@ fi
 #Run ARMSX2 emulator
   export SDL_AUDIODRIVER=pulseaudio
   set_kill set "-9 armsx2-qt"
+
+#Quit watchdog, seconds (empty = off, set per device in package.mk). On some
+#Wayland setups a SIGTERM leaves ARMSX2 behind a modal "Failed to change window
+#after update" box instead of exiting. ARMSX2 reports the signal on stderr, so
+#force it out that long after the report; a SIGTERM to this script is passed on.
+QUIT_WATCHDOG="@QUIT_WATCHDOG@"
+if [ -z "${QUIT_WATCHDOG}" ]; then
   ${EMUPERF} /usr/share/armsx2-sa/armsx2-qt -bigpicture -fullscreen "${1}"
+  exit
+fi
+${EMUPERF} /usr/share/armsx2-sa/armsx2-qt -bigpicture -fullscreen "${1}" 2> >(
+  while IFS= read -r LINE; do
+    printf '%s\n' "${LINE}" >&2
+    case "${LINE}" in
+      ("Received CTRL+C, attempting graceful shutdown"*)
+        AXPIDS=$(pidof armsx2-qt)
+        [ -n "${AXPIDS}" ] && ( sleep "${QUIT_WATCHDOG}"; kill -9 ${AXPIDS} 2>/dev/null ) &
+        ;;
+    esac
+  done
+) &
+AXPID=$!
+trap 'kill -TERM ${AXPID} 2>/dev/null' TERM INT HUP
+while kill -0 ${AXPID} 2>/dev/null; do
+  wait ${AXPID}
+done

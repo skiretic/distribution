@@ -118,10 +118,10 @@ makeinstall_target() {
       *) cp -a ${PKG_DIR}/config/inputplumber/ARMSX2 ${INSTALL}/usr/config ;;
     esac
 
-    # No Vulkan on the Mali-G77: start on the OpenGL renderer, not Auto.
+    # Mali-G77: start on the Vulkan renderer (PanVK v9), not Auto.
     case ${DEVICE} in
       MT6893)
-        sed -i '/^Renderer =/c\Renderer = 12' ${INSTALL}/usr/config/ARMSX2/inis/PCSX2.ini
+        sed -i '/^Renderer =/c\Renderer = 14' ${INSTALL}/usr/config/ARMSX2/inis/PCSX2.ini
         ;;
     esac
 }
@@ -131,11 +131,20 @@ post_install() {
   case ${GRAPHICS_DRIVER} in
     panfrost) GRAPHICS="export MESA_GL_VERSION_OVERRIDE=3.3 MESA_GLSL_VERSION_OVERRIDE=330" ;;
   esac
-  # Mali-G77 (Valhall v9) panfrost: desktop GL 3.1, GLES 3.1. Use ARMSX2's
-  # GLES 3.1 path (the one that runs on this GPU) instead of a forced GL 3.3.
+  # Mali-G77 (Valhall v9) panfrost: desktop GL 3.1, GLES 3.1. When the OpenGL
+  # renderer is chosen, use ARMSX2's GLES 3.1 path instead of a forced GL 3.3.
   case ${DEVICE} in
     MT6893) GRAPHICS="export PREFER_GLES_CONTEXT=1" ;;
   esac
 
-  sed -e "s/@GRAPHICS@/${GRAPHICS}/g" -i ${INSTALL}/usr/bin/start_armsx2.sh
+  # Mali-G77 (Wayland): ARMSX2 can hang behind an error box on SIGTERM; the
+  # start script forces it out 3 s after it reports the signal.
+  QUIT_WATCHDOG=""
+  case ${DEVICE} in
+    MT6893) QUIT_WATCHDOG="3" ;;
+  esac
+
+  sed -e "s/@GRAPHICS@/${GRAPHICS}/g" \
+      -e "s/@QUIT_WATCHDOG@/${QUIT_WATCHDOG}/g" \
+      -i ${INSTALL}/usr/bin/start_armsx2.sh
 }
