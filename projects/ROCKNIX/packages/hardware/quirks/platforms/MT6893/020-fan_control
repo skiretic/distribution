@@ -1,10 +1,11 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0
 # MT6893 (Retroid Pocket 4 Pro): pwm-fan on PWM_1 with the GPIO18 power
-# switch as fan-supply, no tachometer.  The ROCKNIX board tree binds it to
-# one zone (cpu-big0) with six active trips that bin/fancontrol rewrites per
-# profile.  pwm1_enable 3 = PWM and fan power off at duty 0 (mode 2 would
-# keep the fan powered with the PWM low, behavior unknown on this fan).
+# switch as fan-supply, no tachometer.  Image 36 kernel: the fan runs at 30 %
+# (stock QUIET) from boot, userspace owns pwm1, and only a 90 C emergency
+# trip on the cpu-big/gpu zones (state 3 = full) overrides it; the board NTC
+# is the zone "board-thermal".  bin/fancontrol implements stock's fan modes.
+# pwm1_enable 3 = PWM and fan power off at duty 0 (fan mode off).
 
 cat <<EOF2 >/storage/.config/profile.d/020-fan_control
 
