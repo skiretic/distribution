@@ -56,8 +56,8 @@
   # Vulkan implementation to use (vulkan-loader / no)
     VULKAN="no"
 
-  # Voltage-based battery percentage daemon until the MT6359 gauge has a
-  # driver (image 21 adds a BATADC capacity estimate)
+  # Battery percentage daemon; on this device it runs in "pmic" mode on the
+  # kernel's rp4pro_battery capacity (quirk 011-rp4pro-defaults)
     BATTERYPLUS_SUPPORT="yes"
 
   # Displayserver to use (wl / no)
@@ -68,11 +68,13 @@
 
   # Additional drivers to install:
   # The vendor Wi-Fi/BT stack (gen4m, conninfra, btif) builds in-tree as
-  # modules; its firmware is vendor data and stays out of this tree.
+  # modules (powered up by rp4pro-wireless.service); its firmware is vendor
+  # data and stays out of this tree (packages/mt6893-firmware).
     ADDITIONAL_DRIVERS=""
 
-  # Additional Firmware to use ( )
-    FIRMWARE=""
+  # Additional Firmware to use: the private vendor Wi-Fi/BT/amp firmware
+  # (packages/mt6893-firmware, files from MT6893_FIRMWARE_DIR, never in git)
+    FIRMWARE="mt6893-firmware"
 
   # Additional packages to install
     ADDITIONAL_PACKAGES="inputplumber"

@@ -1,0 +1,12 @@
+[Unit]
+Description=RP4 Pro Wi-Fi/Bluetooth power-up (MT6893 connsys, vendor gen4m)
+After=systemd-modules-load.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=180
+ExecStart=/usr/bin/rp4pro-wireless
+
+[Install]
+WantedBy=multi-user.target

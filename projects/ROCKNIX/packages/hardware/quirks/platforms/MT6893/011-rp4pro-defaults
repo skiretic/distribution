@@ -12,3 +12,14 @@
 if [ -z "$(get_setting system.cpugovernor)" ]; then
   set_setting system.cpugovernor schedutil
 fi
+
+# Battery percentage: the kernel's rp4pro_battery power_supply "battery"
+# (BATADC with the stock OCV table, image 21+) instead of batteryplus'
+# voltage estimate: batteryplus "pmic" mode.  Once only (marker), because
+# batteryplus-init may already have written its own default.
+if [ ! -e /storage/.config/rp4pro/batteryplus-default ]; then
+  mkdir -p /storage/.config/rp4pro
+  set_setting system.batteryplus.enabled 0
+  touch /storage/.config/rp4pro/batteryplus-default
+  systemctl try-restart batteryplus.service 2>/dev/null || true
+fi

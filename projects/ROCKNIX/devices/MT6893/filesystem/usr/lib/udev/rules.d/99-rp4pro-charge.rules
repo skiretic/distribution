@@ -1,0 +1,4 @@
+# RP4 Pro: re-apply the MT6360 1500 mA limits when USB power comes back (the
+# rp4pro_battery driver sends a change event on its "rp4pro-usb" supply when
+# the charger detects VBUS; the MT6360 falls back to 500 mA on replug).
+ACTION=="change", SUBSYSTEM=="power_supply", KERNEL=="rp4pro-usb", ATTR{online}=="1", RUN+="/usr/bin/systemctl --no-block restart rp4pro-charge.service"
