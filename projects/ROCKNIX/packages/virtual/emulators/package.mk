@@ -56,9 +56,10 @@ case "${DEVICE}" in
   MT6893)
     # Retroid Pocket 4 Pro: panfrost GL/GLES only (no Vulkan on Mali-G77), so
     # the RK3399 GL set; Vulkan-only emulators (cemu, rpcs3, xemu, vita3k) out.
-    # armsx2-sa runs its OpenGL renderer on a GLES 3.1 context.
+    # armsx2-sa runs its OpenGL renderer on a GLES 3.1 context; azahar-sa
+    # (needs GLES 3.2 + geometry shaders for GL) uses its software renderer.
     [ "${ENABLE_32BIT}" == "true" ] && EMUS_32BIT="box86 desmume-lr gpsp-lr pcsx_rearmed-lr yabadabadoo-lr"
-    PKG_EMUS+=" aethersx2-sa armsx2-sa dolphin-sa drastic-sa mednafen melonds-sa nanoboyadvance-sa"
+    PKG_EMUS+=" aethersx2-sa armsx2-sa azahar-sa dolphin-sa drastic-sa mednafen melonds-sa nanoboyadvance-sa"
     LIBRETRO_CORES+=" beetle-psx-lr bsnes-lr bsnes-hd-lr dolphin-lr uae4arm-lr"
     ;;
   RK3588)
@@ -180,7 +181,7 @@ makeinstall_target() {
 
   ### Nintendo 3DS
   case ${DEVICE} in
-    RK3576|RK3566|SM8250|SM8550|SM8650|SM8750|S922X|RK3588|SM4450|SM6450|SM6115|AMD64|SDM845)
+    RK3576|RK3566|SM8250|SM8550|SM8650|SM8750|S922X|RK3588|SM4450|SM6450|SM6115|AMD64|SDM845|MT6893)
       add_emu_core 3ds azahar azahar-sa true
       add_es_system 3ds
       install_script "Start Azahar.sh"
