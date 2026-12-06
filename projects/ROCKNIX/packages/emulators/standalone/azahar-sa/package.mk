@@ -47,4 +47,13 @@ makeinstall_target() {
   mkdir -p ${INSTALL}/usr/config/azahar
     cp -a ${PKG_DIR}/config/common/* ${INSTALL}/usr/config/azahar
     cp -a ${PKG_DIR}/config/${DEVICE}/* ${INSTALL}/usr/config/azahar
+
+  # Default backend: Vulkan (2). Without Vulkan the software renderer (0):
+  # Azahar's OpenGL backend needs GL 4.3 or GLES 3.2 and geometry shaders.
+  if [ "${VULKAN_SUPPORT}" = "yes" ]; then
+    DEFAULT_GRAPHICS_API=2
+  else
+    DEFAULT_GRAPHICS_API=0
+  fi
+  sed -e "s/@DEFAULT_GRAPHICS_API@/${DEFAULT_GRAPHICS_API}/g" -i ${INSTALL}/usr/bin/start_azahar.sh
 }

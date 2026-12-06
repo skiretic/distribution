@@ -214,12 +214,12 @@ fi
 sed -i '/^use_shader_jit=/c\use_shader_jit=false' ${CONF_FILE}
 sed -i '/^use_shader_jit\\default=/c\use_shader_jit\\default=false' ${CONF_FILE}
 
-# Video Backend - default to Vulkan
+# Video Backend - default to Vulkan (software renderer on builds without Vulkan)
 sed -i '/^graphics_api\\default=/c\graphics_api\\default=false' ${CONF_FILE}
 
 case "${RENDERER}" in
   1) sed -i '/^graphics_api=/c\graphics_api=1' ${CONF_FILE};;
-  *) sed -i '/^graphics_api=/c\graphics_api=2' ${CONF_FILE};;
+  *) sed -i '/^graphics_api=/c\graphics_api=@DEFAULT_GRAPHICS_API@' ${CONF_FILE};;
 esac
 
 # Disable Right Eye Rendering - default to false
