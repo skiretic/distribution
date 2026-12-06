@@ -4,12 +4,17 @@
 # (SYSTEM_ROOT=/update, BOOT_ROOT=/flash) after it replaced /flash/KERNEL and
 # /flash/SYSTEM, then reboots.
 #
-# LK boots boot_a, never /flash/KERNEL, so the new kernel must be packed into
-# a boot image (rp4pro-bootimg.sh, the stock dtb section kept on the FAT in
-# rp4pro/stock-dtb) and written to boot_a.  Until UFS writes are proven on
-# this kernel the write is opt-in: without /flash/rp4pro/write-boot_a the
-# image is only prepared, and boot_a must be flashed over USB (fastboot)
-# before the next boot, or the old kernel boots the new SYSTEM.
+# LK boots boot_a, never /flash/KERNEL.  boot_a itself is written by the
+# initramfs (devices/MT6893/device.init, device_update_bootimg) from the
+# BOOT_A image in the update tar, BEFORE KERNEL/SYSTEM, and only by a kernel
+# whose UFS lock has the boot_a window (rocknix37d and later).  It exports
+# RP4PRO_BOOT_A = written | same | absent.  This script never writes boot_a: it
+# refreshes the device trees, rebuilds rp4pro/boot-rocknix.img (as before;
+# built here without sha1sum its header id is zero, so for a USB flash use the
+# build's -boot_a.img = the tar's BOOT_A) and logs.  Under an older
+# initramfs (RP4PRO_BOOT_A unset: e.g. ROCKNIX 36b applying this update) boot_a
+# was NOT written: it says so loudly; flash boot_a over USB before the next
+# boot, or the old kernel boots this SYSTEM without its modules.
 
 [ -z "$SYSTEM_ROOT" ] && SYSTEM_ROOT=""
 [ -z "$BOOT_ROOT" ] && BOOT_ROOT="/flash"
@@ -38,31 +43,18 @@ else
     sha256sum $RP/boot-rocknix.img > $RP/boot-rocknix.img.sha256
     echo "rp4pro: built $RP/boot-rocknix.img" | tee -a $LOG
 
-    BOOT_A=/dev/disk/by-partlabel/boot_a
-    if [ -f $RP/write-boot_a ] && [ -b $BOOT_A ]; then
-      PART=$(blockdev --getsize64 $BOOT_A 2>/dev/null)
-      IMG=$(wc -c < $RP/boot-rocknix.img)
-      if [ -n "$PART" ] && [ "$IMG" -le "$PART" ]; then
-        echo "rp4pro: writing boot_a ($IMG of $PART bytes)" | tee -a $LOG
-        dd if=$BOOT_A of=$RP/boot_a.backup.img bs=1M count=$(( (IMG + 1048575) / 1048576 )) 2>> $LOG
-        dd if=$RP/boot-rocknix.img of=$BOOT_A bs=1M conv=fsync 2>> $LOG
-        sync
-        # read back exactly the image length (page aligned: 2048) and compare
-        WANT=$(sha256sum < $RP/boot-rocknix.img | cut -d' ' -f1)
-        GOT=$(dd if=$BOOT_A bs=2048 count=$((IMG / 2048)) 2>/dev/null | sha256sum | cut -d' ' -f1)
-        if [ "$WANT" = "$GOT" ]; then
-          echo "rp4pro: boot_a verified" | tee -a $LOG
-        else
-          echo "rp4pro: boot_a READBACK MISMATCH, restoring the backup" | tee -a $LOG
-          dd if=$RP/boot_a.backup.img of=$BOOT_A bs=1M conv=fsync 2>> $LOG
-          sync
-        fi
-      else
-        echo "rp4pro: boot image ($IMG) larger than boot_a ($PART), not written" | tee -a $LOG
-      fi
-    else
-      echo "rp4pro: boot_a NOT written: fastboot flash boot_a rp4pro/boot-rocknix.img before the next boot" | tee -a $LOG
-    fi
+    case "${RP4PRO_BOOT_A}" in
+      written) echo "rp4pro: boot_a was written and verified by the initramfs" | tee -a $LOG ;;
+      same)    echo "rp4pro: boot_a already held this update's boot image" | tee -a $LOG ;;
+      absent)  echo "rp4pro: no boot image in this update, kernel unchanged: boot_a not touched" | tee -a $LOG ;;
+      *)
+        MSG="rp4pro: boot_a NOT written (this initramfs predates one-step updates): flash the -boot_a.img of this build to boot_a over USB before the next boot"
+        echo "" ; echo "!!! $MSG" ; echo ""
+        echo "$MSG" >> $LOG
+        mkdir -p /storage/rp4pro-update 2>/dev/null && echo "$MSG" >> /storage/rp4pro-update/update.log
+        sleep 10
+        ;;
+    esac
   else
     echo "rp4pro: rp4pro-bootimg.sh failed, see $LOG" | tee -a $LOG
     [ -f $RP/boot-rocknix.prev.img ] && mv -f $RP/boot-rocknix.prev.img $RP/boot-rocknix.img
