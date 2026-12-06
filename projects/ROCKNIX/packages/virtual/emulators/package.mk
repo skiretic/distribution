@@ -56,8 +56,9 @@ case "${DEVICE}" in
   MT6893)
     # Retroid Pocket 4 Pro: panfrost GL/GLES only (no Vulkan on Mali-G77), so
     # the RK3399 GL set; Vulkan-only emulators (cemu, rpcs3, xemu, vita3k) out.
+    # armsx2-sa runs its OpenGL renderer on a GLES 3.1 context.
     [ "${ENABLE_32BIT}" == "true" ] && EMUS_32BIT="box86 desmume-lr gpsp-lr pcsx_rearmed-lr yabadabadoo-lr"
-    PKG_EMUS+=" aethersx2-sa dolphin-sa drastic-sa mednafen melonds-sa nanoboyadvance-sa"
+    PKG_EMUS+=" aethersx2-sa armsx2-sa dolphin-sa drastic-sa mednafen melonds-sa nanoboyadvance-sa"
     LIBRETRO_CORES+=" beetle-psx-lr bsnes-lr bsnes-hd-lr dolphin-lr uae4arm-lr"
     ;;
   RK3588)
@@ -1183,7 +1184,7 @@ makeinstall_target() {
 
   ### Sony Playstation 2
   case ${DEVICE} in
-  RK3399|RK3576|RK3566|RK3588|SM4450|SM6450|SM6115|SM8250|SM8550|SM8650|SM8750|S922X|SDM845)
+  RK3399|RK3576|RK3566|RK3588|SM4450|SM6450|SM6115|SM8250|SM8550|SM8650|SM8750|S922X|SDM845|MT6893)
     add_emu_core ps2 armsx2 armsx2-sa true
     add_emu_core ps2 aethersx2 aethersx2-sa false
     add_es_system ps2
