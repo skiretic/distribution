@@ -47,19 +47,20 @@ case ${DEVICE} in
     ;;
   MT6893)
     # Retroid Pocket 4 Pro.  The kernel is the local rp4pro tree (MT6891-Mainline
-    # based 7.3.4), branch rp4pro-rocknix36 = rp4pro-boot36 (image 36: SVS bands,
-    # s2idle state 4 default, USB-C DP, U11) with no ROCKNIX-only commit: the board
-    # tree is image 36's own.  It is not published, so it comes from a local
+    # based 7.3.4), branch rp4pro-rocknix37c = rp4pro-boot37c (image 37c = image 36
+    # + MT6360 charge limits from the battery node and the TCPM source + the full
+    # SGM41513 driver in its safe state) with no ROCKNIX-only commit: the board
+    # tree is image 37c's own.  It is not published, so it comes from a local
     # tarball made with git archive (the build copies it, .git excluded):
-    #   git -C /Volumes/rp4build/mt6891-linux archive --format=tar --prefix=linux/ rp4pro-rocknix36 \
-    #     | gzip -n > /Volumes/rp4build/rocknix36-work/linux-mt6893-rocknix36.tar.gz
+    #   git -C /Volumes/rp4build/mt6891-linux archive --format=tar --prefix=linux/ rp4pro-rocknix37c \
+    #     | gzip -n > /Volumes/rp4build/rocknix37c-work/linux-mt6893-rocknix37c.tar.gz
     # MT6893_KERNEL_TARBALL overrides the path; MT6893_KERNEL_VERSION names the
-    # build dir (use the commit, e.g. "rp4pro-rocknix36-674104078d9e").
+    # build dir (use the commit, e.g. "rp4pro-rocknix37c-2505c6b98bad").
     # ROCKNIX's generic mainline/7.3 patches are not applied: they are not needed
     # here and two of them do not apply to this tree;
     # devices/MT6893/patches/linux/*.patch still apply.
-    PKG_VERSION="${MT6893_KERNEL_VERSION:-rp4pro-rocknix36}"
-    PKG_URL="file://${MT6893_KERNEL_TARBALL:-/Volumes/rp4build/rocknix36-work/linux-mt6893-rocknix36.tar.gz}"
+    PKG_VERSION="${MT6893_KERNEL_VERSION:-rp4pro-rocknix37c}"
+    PKG_URL="file://${MT6893_KERNEL_TARBALL:-/Volumes/rp4build/rocknix37c-work/linux-mt6893-rocknix37c.tar.gz}"
     PKG_SHA256=""
     PKG_PATCH_DIRS="${DEVICE}"
     # perf from this tree is untested with the ROCKNIX toolchain
