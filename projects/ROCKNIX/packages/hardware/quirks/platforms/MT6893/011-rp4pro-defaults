@@ -1,0 +1,14 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+# MT6893 (Retroid Pocket 4 Pro): first-boot defaults, each set only while the
+# setting is still empty, so a choice made in EmulationStation is kept.
+# Runs before the common autostart scripts (008-perfmode would otherwise pick
+# "ondemand", which is stock's Performance mode on this device).
+
+. /etc/profile.d/001-functions
+
+# Performance mode: stock Normal (governor name "schedutil", see
+# /usr/lib/rp4pro/freqfunctions); my default on the test system too.
+if [ -z "$(get_setting system.cpugovernor)" ]; then
+  set_setting system.cpugovernor schedutil
+fi

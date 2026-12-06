@@ -1,0 +1,15 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0
+# MT6893 (Retroid Pocket 4 Pro), before suspend (run by systemd-sleep's
+# ROCKNIX sleep hook, quirks "pre"):
+# 1. mark the start of the suspend for rp4pro-powerkey: a power-key press
+#    after this point, up to 1 s after the "post" mark, is the one that woke
+#    the device and is ignored;
+# 2. release the performance-mode minimums (stock releases them with the
+#    screen off); the governor is kept, "post" re-applies the mode.
+
+mkdir -p /run/rp4pro
+touch /run/rp4pro/sleep-pre
+
+. /etc/profile.d/099-freqfunctions
+rp4pro_release
