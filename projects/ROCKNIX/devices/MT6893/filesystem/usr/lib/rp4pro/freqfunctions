@@ -1,0 +1,84 @@
+# Retroid Pocket 4 Pro: stock's three performance modes on ROCKNIX's CPU
+# governor setting.  Sourced at the end of /etc/profile.d/099-freqfunctions, so
+# these definitions replace ROCKNIX's governor functions wherever they run: the
+# boot default (autostart: system.cpugovernor), EmulationStation's "DEFAULT
+# SCALING GOVERNOR" and per-system/per-game "cpugovernor" (runemu.sh), and
+# runemu's `performance` while a game loads and exits.
+#
+# Stock (rp4pro PLAN s5, FINDINGS P1; tested on the Debian test system as
+# rp4-perf): minimum clocks only, the governor still raises them under load and
+# thermal throttling can still lower the maximum.
+#   governor name  stock mode    CPU minimums little/big/prime    GPU minimum
+#   schedutil      Normal        1350 / 1335 / 1370 MHz (schedutil)  492 MHz   <- default
+#   ondemand       Performance   1725 / 2507 / top     (schedutil)  675 MHz   (PS2)
+#   performance    High          top / top / top (performance gov)  top
+#   powersave      (off)         lowest (powersave governor)        lowest
+# The kernel governor under Normal and Performance is schedutil (the one tested
+# with the MCUPM fast switch), whatever the name.  The GPU devfreq governor
+# (DEFAULT GPU SCALING GOVERNOR, gpuperf) is left to ROCKNIX.
+# Screen off = suspend on this device: the sleep hooks (quirks MT6893 sleep.d
+# 002-rp4pro-perf) release the minimums before suspend and re-apply the mode
+# after resume.  The active mode is kept in /run/rp4pro/perfmode (also read by
+# fancontrol for stock's fan coupling).
+
+RP4PRO_CPUFREQ=/sys/devices/system/cpu/cpufreq
+RP4PRO_GPU=/sys/class/devfreq/13000000.mali
+RP4PRO_RUN=/run/rp4pro
+
+rp4pro_cpumin() { # policy kHz|top|low
+	local p="${RP4PRO_CPUFREQ}/$1" v="$2"
+	[ -w "${p}/scaling_min_freq" ] || return 0
+	case "${v}" in
+	top) v=$(cat "${p}/cpuinfo_max_freq" 2>/dev/null) ;;
+	low) v=$(cat "${p}/cpuinfo_min_freq" 2>/dev/null) ;;
+	esac
+	[ -n "${v}" ] && echo "${v}" >"${p}/scaling_min_freq" 2>/dev/null
+}
+
+rp4pro_gpumin() { # Hz|top|low
+	local v="$1" f lo= hi=
+	[ -w "${RP4PRO_GPU}/min_freq" ] || return 0
+	case "${v}" in
+	top|low)
+		for f in $(cat "${RP4PRO_GPU}/available_frequencies" 2>/dev/null); do
+			case "${f}" in ''|*[!0-9]*) continue ;; esac
+			{ [ -z "${lo}" ] || [ "${f}" -lt "${lo}" ]; } && lo=${f}
+			{ [ -z "${hi}" ] || [ "${f}" -gt "${hi}" ]; } && hi=${f}
+		done
+		[ "${v}" = top ] && v=${hi} || v=${lo}
+		;;
+	esac
+	[ -n "${v}" ] && echo "${v}" >"${RP4PRO_GPU}/min_freq" 2>/dev/null
+}
+
+rp4pro_release() { # lowest minimums, governor kept (suspend)
+	local p
+	for p in policy0 policy4 policy7; do rp4pro_cpumin ${p} low; done
+	rp4pro_gpumin low
+}
+
+rp4pro_mode() { # normal|performance|high|powersave
+	local gov m0 m4 m7 g p
+	case "$1" in
+	normal)      gov=schedutil;   m0=1350000; m4=1335000; m7=1370000; g=492000000 ;;
+	performance) gov=schedutil;   m0=1725000; m4=2507000; m7=top;     g=675000000 ;;
+	high)        gov=performance; m0=top;     m4=top;     m7=top;     g=top ;;
+	powersave)   gov=powersave;   m0=low;     m4=low;     m7=low;     g=low ;;
+	*) return 1 ;;
+	esac
+	for p in policy0 policy4 policy7; do
+		[ -w "${RP4PRO_CPUFREQ}/${p}/scaling_governor" ] && \
+			echo ${gov} >"${RP4PRO_CPUFREQ}/${p}/scaling_governor" 2>/dev/null
+	done
+	rp4pro_cpumin policy0 ${m0}
+	rp4pro_cpumin policy4 ${m4}
+	rp4pro_cpumin policy7 ${m7}
+	rp4pro_gpumin ${g}
+	mkdir -p "${RP4PRO_RUN}" 2>/dev/null && echo "$1" >"${RP4PRO_RUN}/perfmode" 2>/dev/null
+	return 0
+}
+
+schedutil()   { rp4pro_mode normal; }
+ondemand()    { rp4pro_mode performance; }
+performance() { rp4pro_mode high; }
+powersave()   { rp4pro_mode powersave; }

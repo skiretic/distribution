@@ -1,0 +1,15 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0
+# MT6893 (Retroid Pocket 4 Pro), after resume (quirks "post", the last step
+# of the ROCKNIX sleep hook): re-apply the performance mode that was active
+# (/run/rp4pro/perfmode, default normal), then mark the end of the resume for
+# rp4pro-powerkey (the wake-up press is ignored until 1 s after this mark).
+# Replaces the SM8250 copy 002-freq, which restored a plain governor and
+# would have dropped the minimums.
+
+. /etc/profile.d/099-freqfunctions
+MODE=$(cat /run/rp4pro/perfmode 2>/dev/null)
+rp4pro_mode "${MODE:-normal}" || rp4pro_mode normal
+
+mkdir -p /run/rp4pro
+touch /run/rp4pro/sleep-post

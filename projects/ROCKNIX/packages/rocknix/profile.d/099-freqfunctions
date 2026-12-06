@@ -117,3 +117,10 @@ gpu_performance_level() {
 get_available_gpu_governors() {
   echo "default"; tr " " "\n" < $GPU_FREQ/available_governors | grep \[a-z\]
 }
+
+# Device governor functions (MT6893 / Retroid Pocket 4 Pro: stock's performance
+# modes on the governor names, /usr/lib/rp4pro/freqfunctions).  Last, so that
+# they replace the generic ones above.
+if [ -r /usr/lib/rp4pro/freqfunctions ]; then
+  . /usr/lib/rp4pro/freqfunctions
+fi

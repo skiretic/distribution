@@ -2,8 +2,10 @@
 # SPDX-License-Identifier: GPL-2.0
 # MT6893: little A55 = policy0 (cpu0-3), big A78 = policy4 (cpu4-6), prime
 # A78 = policy7 (cpu7).  The policies exist when MCUPM CPU DVFS runs
-# (rp4pro-rocknix21 forces mediatek_cpufreq_mcupm.mode=1, as image 21).
-# GPU: panfrost devfreq on 13000000.mali with image 21's full OPP table
+# (rp4pro-rocknix36 forces mediatek_cpufreq_mcupm.mode=1, SVS applied:
+# eem=2).  The governor names select stock's performance modes:
+# /usr/lib/rp4pro/freqfunctions (devices/MT6893/filesystem).
+# GPU: panfrost devfreq on 13000000.mali with the full OPP table (350-836 MHz)
 # (gpu20 clock fixes, no cap): "performance" pins the top OPP.
 
 cat <<EOF2 >/storage/.config/profile.d/010-governors
