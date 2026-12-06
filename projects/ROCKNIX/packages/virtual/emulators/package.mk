@@ -654,7 +654,7 @@ makeinstall_target() {
 
   ### Nintendo GameCube
   case ${DEVICE} in
-    RK3399|RK3576|RK3566|RK3588|SM4450|SM6450|SM6115|SM8250|SM8550|SM8650|SM8750|S922X|AMD64|SDM845)
+    RK3399|RK3576|RK3566|RK3588|SM4450|SM6450|SM6115|SM8250|SM8550|SM8650|SM8750|S922X|AMD64|SDM845|MT6893)
       add_emu_core gamecube dolphin dolphin-sa-gc true
       add_emu_core gamecube dolphin dolphin-qt-gc false
       add_emu_core gamecube retroarch dolphin false
@@ -665,7 +665,7 @@ makeinstall_target() {
 
   ### Nintendo Triforce
   case ${DEVICE} in
-    RK3399|SM4450|SM6450|SM6115|SM8250|SM8550|SM8650|SM8750|AMD64|SDM845)
+    RK3399|SM4450|SM6450|SM6115|SM8250|SM8550|SM8650|SM8750|AMD64|SDM845|MT6893)
       add_emu_core triforce dolphin dolphin-sa-gc true
       add_emu_core triforce dolphin dolphin-qt-gc false
       install_script "Start Dolphin.sh"
@@ -675,7 +675,7 @@ makeinstall_target() {
 
   ### Nintendo Wii/ware
   case ${DEVICE} in
-    RK3399|RK3576|RK3566|RK3588|SM4450|SM6450|SM6115|SM8250|SM8550|SM8650|SM8750|S922X|AMD64|SDM845)
+    RK3399|RK3576|RK3566|RK3588|SM4450|SM6450|SM6115|SM8250|SM8550|SM8650|SM8750|S922X|AMD64|SDM845|MT6893)
       add_emu_core wii dolphin dolphin-sa-wii true
       add_emu_core wiiware dolphin dolphin-sa-wii true
       add_emu_core wii dolphin dolphin-qt-wii false
