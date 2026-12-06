@@ -26,6 +26,13 @@ else
   GRENDERER="0"
 fi
 
+# Mali-G77: Vulkan (PanVK v9) is untested with Flycast; keep OpenGL ES.
+case ${DEVICE} in
+  MT6893)
+    GRENDERER="0"
+    ;;
+esac
+
 PKG_CMAKE_OPTS_TARGET+=" -DUSE_OPENMP=ON"
 
 post_unpack() {
