@@ -30,6 +30,14 @@ for dev_path in "${BRIGHTNESS_DEVS[@]}"; do
   fi
 done
 
+# Optional device map (e.g. MT6893): BRIGHTNESS_MIN_PERCENT (lowest percent
+# accepted), BRIGHTNESS_RAW_MIN (level written at 0 %, scale linear above it).
+BRIGHTNESS_MIN_PERCENT=5
+BRIGHTNESS_RAW_MIN=0
+if [ -r /usr/share/rocknix/brightness.conf ]; then
+  . /usr/share/rocknix/brightness.conf
+fi
+
 CURRENT_DEV_PATH=""
 CURRENT_MAX=0
 CURRENT_SETTING_KEY=""
@@ -38,6 +46,10 @@ SCREEN_INPUT=1
 _compute_raw() {
   local percent="${1}"
   local max_val="${2}"
+  if [ "${BRIGHTNESS_RAW_MIN}" -gt 0 ]; then
+    echo $(( BRIGHTNESS_RAW_MIN + ((max_val - BRIGHTNESS_RAW_MIN) * percent + 50) / 100 ))
+    return
+  fi
   echo "(${percent} / 100 * ${max_val})" | bc -l | cut -f1 -d.
 }
 
@@ -85,8 +97,8 @@ stepUp() {
     next_percent=100
   fi
 
-  if (("${current_percent}" < 5)) && (("${next_percent}" < 5)); then
-    next_percent=5
+  if (("${current_percent}" < BRIGHTNESS_MIN_PERCENT)) && (("${next_percent}" < BRIGHTNESS_MIN_PERCENT)); then
+    next_percent=${BRIGHTNESS_MIN_PERCENT}
   fi
 
   local raw_value
@@ -106,8 +118,8 @@ stepDown() {
 
   local next_percent=$((current_percent - 5))
 
-  if (("${next_percent}" < 5)); then
-    next_percent=5
+  if (("${next_percent}" < BRIGHTNESS_MIN_PERCENT)); then
+    next_percent=${BRIGHTNESS_MIN_PERCENT}
   fi
 
   local raw_value
@@ -125,8 +137,8 @@ setBrightnessValue() {
     return 1
   fi
 
-  if (("${percent}" < 5)); then
-    percent=5
+  if (("${percent}" < BRIGHTNESS_MIN_PERCENT)); then
+    percent=${BRIGHTNESS_MIN_PERCENT}
   fi
 
   local raw_value
