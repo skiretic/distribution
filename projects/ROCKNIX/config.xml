@@ -108,7 +108,7 @@
     <file>meson-g12b-powkiddy-rgb10-max-3-pro</file>
   </S922X>
   <MT6893 mkimage_options="dtb" dtb_prefix="mediatek">
-    <file>mt6893-retroid-rp4pro-rocknix</file>
+    <file>mt6893-retroid-rp4pro-drm-gpu-audio</file>
   </MT6893>
   <SM4450 mkimage_options="abl,bls,dtb" dtb_prefix="qcom">
     <file>sm4450-anbernic-rg55g1</file>
