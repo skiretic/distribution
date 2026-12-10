@@ -5,7 +5,7 @@
 # most 25 per step. Curves (board C -> duty %, linear between points):
 #   quiet       30 % to 75 C, 60 % at 105 C
 #   balanced    stock SMART: 30 % below 65 C, T - 35 %, 75 % from 110 C
-#   performance 45 % to 55 C, 75 % at 85 C
+#   performance 60 % to 55 C, 80 % at 85 C
 #   max         80 %
 # ES profiles: auto (default) and moderate = balanced, quiet = quiet,
 # aggressive = performance, custom = FAN_PWM from
@@ -28,17 +28,27 @@ RAMP=25
 BOOT_PWM=77
 CUSTOM_DEFAULT=182
 
-COOLING_PROFILE=$(get_setting "cooling.profile")
-[ -n "${COOLING_PROFILE}" ] || COOLING_PROFILE=auto
+# the profile is read again every period: ES restarts this service when the
+# profile changes but may write system.cfg only afterwards
+read_profile() {
+  local p
+  p=$(get_setting "cooling.profile")
+  echo "${p:-auto}"
+}
 
-case "${COOLING_PROFILE}" in
-  quiet) CURVE="75 30 105 60" ;;
-  aggressive|performance|sport) CURVE="55 45 85 75" ;;
-  max) CURVE="0 80" ;;
-  off) CURVE="0 0" ;;
-  custom) CURVE="" ;;
-  *) CURVE="65 30 110 75" ;;
-esac
+set_curve() {
+  case "${COOLING_PROFILE}" in
+    quiet) CURVE="75 30 105 60" ;;
+    aggressive|performance|sport) CURVE="55 60 85 80" ;;
+    max) CURVE="0 80" ;;
+    off) CURVE="0 0" ;;
+    custom) CURVE="" ;;
+    *) CURVE="65 30 110 75" ;;
+  esac
+}
+
+COOLING_PROFILE=$(read_profile)
+set_curve
 
 board_zone() {
   local z
@@ -92,15 +102,18 @@ if [ -z "${FAN_PWM}" ] || [ ! -e "${FAN_PWM}" ]; then
   exit 0
 fi
 
-CUSTOM_PWM=${CUSTOM_DEFAULT}
-if [ "${COOLING_PROFILE}" = "custom" ] && [ -r /storage/.config/fancontrol.conf ]; then
-  FAN_PWM_CONF=$(sed -n 's/^FAN_PWM=\([0-9]*\).*/\1/p' /storage/.config/fancontrol.conf | tail -n1)
-  if [ -n "${FAN_PWM_CONF}" ] && (( FAN_PWM_CONF <= 255 )); then
-    CUSTOM_PWM=${FAN_PWM_CONF}
-  else
-    log $0 "custom profile: no FAN_PWM=0..255 in /storage/.config/fancontrol.conf, using ${CUSTOM_DEFAULT}"
+read_custom() {
+  CUSTOM_PWM=${CUSTOM_DEFAULT}
+  if [ "${COOLING_PROFILE}" = "custom" ] && [ -r /storage/.config/fancontrol.conf ]; then
+    FAN_PWM_CONF=$(sed -n 's/^FAN_PWM=\([0-9]*\).*/\1/p' /storage/.config/fancontrol.conf | tail -n1)
+    if [ -n "${FAN_PWM_CONF}" ] && (( FAN_PWM_CONF <= 255 )); then
+      CUSTOM_PWM=${FAN_PWM_CONF}
+    else
+      log $0 "custom profile: no FAN_PWM=0..255 in /storage/.config/fancontrol.conf, using ${CUSTOM_DEFAULT}"
+    fi
   fi
-fi
+}
+read_custom
 
 BOARD_TEMP=$(board_zone)
 [ -e "${FAN_ENABLE}" ] && echo ${FAN_MODE} >"${FAN_ENABLE}" 2>/dev/null
@@ -112,6 +125,13 @@ echo ${VALUE} >"${FAN_PWM}" 2>/dev/null
 while true; do
   sleep ${PERIOD} &
   wait $!
+  P=$(read_profile)
+  if [ "${P}" != "${COOLING_PROFILE}" ]; then
+    COOLING_PROFILE=${P}
+    set_curve
+    read_custom
+    log $0 "profile ${COOLING_PROFILE}"
+  fi
   T=$(target_pwm)
   if (( T > VALUE + RAMP )); then
     T=$(( VALUE + RAMP ))
