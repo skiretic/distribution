@@ -66,6 +66,12 @@ missing() {
 	done
 }
 
+# The tools are BusyBox applets (rm, mount, umount, stat, od, ...), except bash,
+# grep, kmod and util-linux losetup: no GNU-only options. BusyBox mount sets up
+# a loop device only for a regular file, so vendor_a gets an explicit read-only
+# loop device on super.
+LOOP=
+
 # true if anything is mounted on $1 or below it (no mountpoint(1) in the image)
 mounted_under() {
 	local _ m _
@@ -81,10 +87,13 @@ cleanup() {
 		mounted_under "${m}" || continue
 		umount "${m}" || log "cannot unmount ${m}"
 	done
+	if [ -n "${LOOP}" ] && ! mounted_under "${WORK}/vendor"; then
+		losetup -d "${LOOP}" || log "cannot free ${LOOP}"
+	fi
 	if mounted_under "${WORK}"; then
 		log "${WORK} is still mounted: left in place"
 	else
-		rm -rf --one-file-system "${WORK}"
+		rm -rf "${WORK}"
 	fi
 	for m in ${UFS_MODULES}; do
 		[ -d "/sys/module/${m}" ] || continue
@@ -172,7 +181,7 @@ if mounted_under "${WORK}"; then
 	log "${WORK} is still mounted from an earlier run"
 	exit 1
 fi
-rm -rf --one-file-system "${WORK}" &&
+rm -rf "${WORK}" &&
 	mkdir -p "${WORK}/vendor" "${WORK}/nvdata" "${WORK}/out/mediatek/mt6893" ||
 	{ log "cannot create ${WORK}"; exit 1; }
 
@@ -206,8 +215,10 @@ if ! extent=$(vendor_extent "/dev/${super}"); then
 	exit 1
 fi
 read -r voff vsize <<< "${extent}"
-mount -t ext4 -o "ro,noload,nodev,nosuid,noexec,loop,offset=${voff},sizelimit=${vsize}" \
-	"/dev/${super}" "${WORK}/vendor" || { log "cannot mount vendor_a read-only"; exit 1; }
+LOOP=$(losetup -f --show -r -o "${voff}" --sizelimit "${vsize}" "/dev/${super}") && [ -n "${LOOP}" ] ||
+	{ LOOP=; log "cannot set up a read-only loop device for vendor_a"; exit 1; }
+mount -t ext4 -o ro,noload,nodev,nosuid,noexec "${LOOP}" "${WORK}/vendor" ||
+	{ log "cannot mount vendor_a read-only"; exit 1; }
 mount -t ext4 -o ro,noload,nodev,nosuid,noexec "/dev/${nvdata}" "${WORK}/nvdata" ||
 	{ log "cannot mount nvdata read-only"; exit 1; }
 
@@ -245,6 +256,8 @@ printf "\\x${b[5]}\\x${b[4]}\\x${b[3]}\\x${b[2]}\\x${b[1]}\\x${b[0]}" \
 for m in "${WORK}/vendor" "${WORK}/nvdata"; do
 	umount "${m}" || { log "cannot unmount ${m}"; exit 1; }
 done
+losetup -d "${LOOP}" || { log "cannot free ${LOOP}"; exit 1; }
+LOOP=
 for m in ${UFS_MODULES}; do
 	rmmod "${m}" || { log "cannot unload ${m}"; exit 1; }
 done
