@@ -18,8 +18,7 @@
 # (DEFAULT GPU SCALING GOVERNOR, gpuperf) is left to ROCKNIX.
 # Screen off = suspend on this device: the sleep hooks (quirks MT6893 sleep.d
 # 002-rp4pro-perf) release the minimums before suspend and re-apply the mode
-# after resume.  The active mode is kept in /run/rp4pro/perfmode (also read by
-# fancontrol for stock's fan coupling).
+# after resume.  The active mode is kept in /run/rp4pro/perfmode.
 
 RP4PRO_CPUFREQ=/sys/devices/system/cpu/cpufreq
 RP4PRO_GPU=/sys/class/devfreq/13000000.mali

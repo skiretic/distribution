@@ -1,30 +1,18 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0
-# Retroid Pocket 4 Pro fan, stock's modes (rp4pro research/fan-thermal.md a):
-# stock's RP3Settings sets a fixed duty per mode and only SMART follows a
-# temperature, the board NTC (not the die), every 5 s:
-#   off 0 | QUIET 30 % (77) | SPORT 50 % (128) | CUSTOM 71 % (182, settable) |
-#   SMART: 30 % below 65 C, (T - 35) % from 65 C, 75 % from 110 C (board NTC).
-# Coupled to the performance mode as stock's FanTile: Normal -> off,
-# Performance -> QUIET, High -> SPORT.
-#
-# EmulationStation offers fixed cooling profiles; on this device they mean:
-#   auto (default) -> stock coupling: the mode follows the performance mode
-#                     (/run/rp4pro/perfmode: normal off, performance quiet,
-#                     high sport, powersave off)
-#   quiet          -> QUIET 30 %
-#   moderate       -> SMART (board NTC curve)
-#   aggressive     -> SPORT 50 %
-#   custom         -> CUSTOM: FAN_PWM from /storage/.config/fancontrol.conf
-#                     (0..255, default 182 = stock's 71 %; 0 = off)
-# Stock's own names work as well if set by hand (cooling.profile=off, sport,
-# smart).  Per-game profiles work as on any ROCKNIX device (runemu restarts
-# this service).
-#
-# The kernel's 90 C emergency trip always wins (pwm-fan rp4pro change: duty =
-# max(pwm1, cooling floor)), also over "off", and the duty returns to pwm1 when
-# it clears.  In suspend pwm-fan powers the fan down itself.  On exit the fan is
-# left at QUIET (the kernel's boot duty).
+# Retroid Pocket 4 Pro fan: duty every 5 s from the board NTC (zone
+# board-thermal), like stock's SMART mode; a temperature change moves pwm1 at
+# most 25 per step. Curves (board C -> duty %, linear between points):
+#   quiet       30 % to 75 C, 60 % at 105 C
+#   balanced    stock SMART: 30 % below 65 C, T - 35 %, 75 % from 110 C
+#   performance 45 % to 55 C, 75 % at 85 C
+#   max         80 %
+# ES profiles: auto (default) and moderate = balanced, quiet = quiet,
+# aggressive = performance, custom = FAN_PWM from
+# /storage/.config/fancontrol.conf (0..255, default 182). Also accepted by
+# name: balanced, smart, performance, sport, max, off.
+# The kernel's 90 C fan trips (duty = max(pwm1, cooling level)) always win.
+# On exit pwm1 goes back to the boot duty (77).
 
 . /etc/profile
 
@@ -34,62 +22,67 @@ DEBUG=false
 FAN_PWM="${DEVICE_PWM_FAN:-$(ls /sys/class/hwmon/hwmon*/pwm1 2>/dev/null | head -n1)}"
 FAN_ENABLE="${FAN_PWM}_enable"
 FAN_MODE="${DEVICE_FAN_ENABLE_MODE:-3}"
-PERFMODE_FILE="${RP4PRO_PERFMODE_FILE:-/run/rp4pro/perfmode}"
 THERMAL="${RP4PRO_THERMAL_DIR:-/sys/class/thermal}"
 PERIOD="${RP4PRO_FAN_PERIOD:-5}"
-
-QUIET=77
-SPORT=128
+RAMP=25
+BOOT_PWM=77
 CUSTOM_DEFAULT=182
 
 COOLING_PROFILE=$(get_setting "cooling.profile")
 [ -n "${COOLING_PROFILE}" ] || COOLING_PROFILE=auto
 
+case "${COOLING_PROFILE}" in
+  quiet) CURVE="75 30 105 60" ;;
+  aggressive|performance|sport) CURVE="55 45 85 75" ;;
+  max) CURVE="0 80" ;;
+  off) CURVE="0 0" ;;
+  custom) CURVE="" ;;
+  *) CURVE="65 30 110 75" ;;
+esac
+
 board_zone() {
   local z
   for z in "${THERMAL}"/thermal_zone*; do
-    case "$(cat "${z}/type" 2>/dev/null)" in
-      board*) echo "${z}/temp"; return 0 ;;
-    esac
+    if [ "$(cat "${z}/type" 2>/dev/null)" = "board-thermal" ]; then
+      echo "${z}/temp"
+      return 0
+    fi
   done
   return 1
 }
 
-# stock SMART: duty % from the board temperature in C (b.java:349-362)
-smart_pwm() {
-  local t pct
-  t=$(cat "${BOARD_TEMP}" 2>/dev/null)
-  [ -n "${t}" ] || { echo ${QUIET}; return; }
-  t=$(( t / 1000 ))
-  if (( t < 65 )); then pct=30
-  elif (( t < 110 )); then pct=$(( t - 35 ))
-  else pct=75
+# pwm1 for a board temperature in millidegrees C on CURVE, rounded half up
+curve_pwm() {
+  local m=$1 t0 d0 t1 d1 n dt
+  set -- ${CURVE}
+  t0=$1 d0=$2
+  if [ $# -eq 2 ] || (( m <= t0 * 1000 )); then
+    echo $(( (d0 * 255 + 50) / 100 ))
+    return
   fi
-  echo $(( (pct * 255 + 50) / 100 ))
+  t1=$3 d1=$4
+  if (( m >= t1 * 1000 )); then
+    echo $(( (d1 * 255 + 50) / 100 ))
+    return
+  fi
+  dt=$(( t1 - t0 ))
+  n=$(( d0 * 1000 * dt + (d1 - d0) * (m - t0 * 1000) ))
+  echo $(( (n * 255 + 50000 * dt) / (100000 * dt) ))
 }
 
-# stock coupling (MtkSystemUI FanTile): Normal off, Performance QUIET, High SPORT
-auto_pwm() {
-  case "$(cat "${PERFMODE_FILE}" 2>/dev/null)" in
-    performance) echo ${QUIET} ;;
-    high) echo ${SPORT} ;;
-    *) echo 0 ;;
-  esac
-}
-
-want_pwm() {
-  case "${COOLING_PROFILE}" in
-    off) echo 0 ;;
-    quiet) echo ${QUIET} ;;
-    aggressive|sport) echo ${SPORT} ;;
-    moderate|smart) smart_pwm ;;
-    custom) echo ${CUSTOM_PWM} ;;
-    *) auto_pwm ;;
-  esac
+target_pwm() {
+  local m
+  [ -n "${CURVE}" ] || { echo ${CUSTOM_PWM}; return; }
+  m=$(cat "${BOARD_TEMP}" 2>/dev/null)
+  if [ -z "${BOARD_TEMP}" ] || ! [[ "${m}" =~ ^-?[0-9]+$ ]]; then
+    # unreadable board sensor: the top of the curve
+    m=1000000
+  fi
+  curve_pwm "${m}"
 }
 
 cleanup() {
-  echo ${QUIET} >"${FAN_PWM}" 2>/dev/null
+  echo ${BOOT_PWM} >"${FAN_PWM}" 2>/dev/null
   exit 0
 }
 trap cleanup SIGHUP SIGINT SIGQUIT SIGABRT SIGTERM
@@ -113,13 +106,20 @@ BOARD_TEMP=$(board_zone)
 [ -e "${FAN_ENABLE}" ] && echo ${FAN_MODE} >"${FAN_ENABLE}" 2>/dev/null
 log $0 "profile ${COOLING_PROFILE} (board sensor ${BOARD_TEMP:-none})"
 
-LAST=""
+# a new profile (service start) applies at once, then a step at a time
+VALUE=$(target_pwm)
+echo ${VALUE} >"${FAN_PWM}" 2>/dev/null
 while true; do
-  PWM=$(want_pwm)
-  if [ "${PWM}" != "${LAST}" ]; then
-    echo ${PWM} >"${FAN_PWM}" 2>/dev/null && LAST=${PWM}
-    $DEBUG && log $0 "pwm1 ${PWM}"
-  fi
   sleep ${PERIOD} &
   wait $!
+  T=$(target_pwm)
+  if (( T > VALUE + RAMP )); then
+    T=$(( VALUE + RAMP ))
+  elif (( T < VALUE - RAMP )); then
+    T=$(( VALUE - RAMP ))
+  fi
+  if [ "${T}" != "${VALUE}" ]; then
+    echo ${T} >"${FAN_PWM}" 2>/dev/null && VALUE=${T}
+    $DEBUG && log $0 "pwm1 ${VALUE}"
+  fi
 done

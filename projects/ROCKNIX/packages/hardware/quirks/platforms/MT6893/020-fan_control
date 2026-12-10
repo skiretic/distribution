@@ -4,7 +4,7 @@
 # switch as fan-supply, no tachometer.  Image 36 kernel: the fan runs at 30 %
 # (stock QUIET) from boot, userspace owns pwm1, and only a 90 C emergency
 # trip on the cpu-big/gpu zones (state 3 = full) overrides it; the board NTC
-# is the zone "board-thermal".  bin/fancontrol implements stock's fan modes.
+# is the zone "board-thermal".  bin/fancontrol runs the fan profiles.
 # pwm1_enable 3 = PWM and fan power off at duty 0 (fan mode off).
 
 cat <<EOF2 >/storage/.config/profile.d/020-fan_control
