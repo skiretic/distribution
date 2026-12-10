@@ -13,24 +13,6 @@ PKG_DEPENDS_TARGET="toolchain expat libdrm Mako:host pyyaml:host"
 PKG_LONGDESC="Mesa is a 3-D graphics library with an API."
 PKG_PATCH_DIRS+=" ${DEVICE}"
 
-# MT6893 (Mali-G77, Valhall v9 job manager): PanVK v9 needs Mesa main plus
-# Collabora's unmerged v9 work. The common patches target 26.2.x and do not
-# apply to main, so only the device series is applied.
-if [ "${DEVICE}" = "MT6893" ]; then
-  PKG_VERSION="aef7195d4f0eb45087c1d3c2baa596595efe6d96"
-  PKG_SHA256="4a97f89dcb55c43fa4e6a5850604ad16470c091cef4ec028e3424605f31668ea"
-  PKG_URL="https://gitlab.freedesktop.org/mesa/mesa/-/archive/${PKG_VERSION}/mesa-${PKG_VERSION}.tar.gz"
-  PKG_SKIP_PATCHES="yes"
-
-  post_unpack() {
-    local patch_file
-    for patch_file in ${PROJECT_DIR}/${PROJECT}/devices/${DEVICE}/patches/${PKG_NAME}/*.patch; do
-      build_msg "CLR_APPLY_PATCH" "APPLY PATCH $(print_color "CLR_PATCH_DESC" "(device)")" "${patch_file#${ROOT}/}"
-      patch -d "${PKG_BUILD}" -p1 <"${patch_file}" >&"${VERBOSE_OUT}" || die "patch failed: ${patch_file}"
-    done
-  }
-fi
-
 get_graphicdrivers
 
 if listcontains "${GRAPHIC_DRIVERS}" "panfrost"; then
@@ -52,10 +34,6 @@ PKG_MESON_OPTS_HOST="-Dglvnd=disabled \
                      -Dprecomp-compiler=enabled \
                      -Dinstall-precomp-compiler=true"
 
-if [ "${DEVICE}" = "MT6893" ]; then
-  PKG_MESON_OPTS_HOST+=" -Dpanfrost-rust=false"
-fi
-
 PKG_MESON_OPTS_TARGET="-Dc_link_args=-lgcc \
                        -Dcpp_link_args=-lgcc \
                        -Dgallium-drivers=${GALLIUM_DRIVERS// /,} \
@@ -75,10 +53,6 @@ if listcontains "${GRAPHIC_DRIVERS}" "panfrost"; then
   # These options require that we have built mesa host as specified above
   PKG_MESON_OPTS_TARGET+=" -Dmesa-clc=system \
                            -Dprecomp-compiler=system"
-fi
-
-if [ "${DEVICE}" = "MT6893" ]; then
-  PKG_MESON_OPTS_TARGET+=" -Dpanfrost-rust=false"
 fi
 
 if [ "${DISPLAYSERVER}" = "x11" ]; then
@@ -132,6 +106,11 @@ fi
 post_makeinstall_target() {
   # While this likely breaks panfrost vulkan, it does fix vulkaninfo on libmali-vulkan
   if [ "${DEVICE}" = "S922X" ]; then
+    rm -f ${INSTALL}/usr/lib/libvulkan_panfrost.so ${INSTALL}/usr/share/vulkan/icd.d/panfrost_icd.*.json
+  fi
+
+  # MT6893: Vulkan comes from the valkyrie package
+  if [ "${DEVICE}" = "MT6893" ]; then
     rm -f ${INSTALL}/usr/lib/libvulkan_panfrost.so ${INSTALL}/usr/share/vulkan/icd.d/panfrost_icd.*.json
   fi
 

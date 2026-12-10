@@ -50,8 +50,8 @@
   # For maximum cross compatbility
     PREFER_GLES="yes"
 
-  # VULKAN_SUPPORT: PanVK on Valhall v9 (G77) from the Mesa snapshot in
-  # packages/graphics/mesa (MT6893 case) plus devices/MT6893/patches/mesa
+  # VULKAN_SUPPORT: Valkyrie (PanVK with Valhall v9 support) from
+  # devices/MT6893/packages/valkyrie; GL stays on Mesa panfrost
     VULKAN_SUPPORT="yes"
 
   # Vulkan implementation to use (vulkan-loader / no)
@@ -78,7 +78,7 @@
     FIRMWARE="mt6893-firmware"
 
   # Additional packages to install
-    ADDITIONAL_PACKAGES="inputplumber"
+    ADDITIONAL_PACKAGES="inputplumber valkyrie"
 
   # Debug tty path (ttyGS0 exists only once a USB ACM gadget is bound; see
   # bootloader/rp4pro-debug-post-flash.sh)

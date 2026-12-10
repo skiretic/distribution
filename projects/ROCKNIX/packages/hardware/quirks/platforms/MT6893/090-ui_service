@@ -5,6 +5,4 @@
 ### Set the default device configuration
 cat <<EOF >/storage/.config/profile.d/090-ui_service
 UI_SERVICE="kwin.service essway.service"
-# PanVK on Valhall v9 (Mali-G77) is not enabled upstream yet
-PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1
 EOF
