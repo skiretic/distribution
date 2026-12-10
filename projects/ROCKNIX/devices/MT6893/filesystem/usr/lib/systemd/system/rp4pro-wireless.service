@@ -1,6 +1,6 @@
 [Unit]
 Description=RP4 Pro Wi-Fi/Bluetooth power-up (MT6893 connsys, vendor gen4m)
-After=systemd-modules-load.service
+After=systemd-modules-load.service rp4pro-firmware-import.service
 
 [Service]
 Type=oneshot

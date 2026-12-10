@@ -1,0 +1,280 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0
+# Copyright (C) 2026-present ROCKNIX (https://github.com/ROCKNIX)
+
+# Copy the Wi-Fi, Bluetooth and speaker amplifier firmware of this handheld
+# from its own Android partitions to /storage/.config/firmware (ROCKNIX's user
+# firmware overlay), once:
+#   vendor_a (in super, ext4) /firmware: the connsys firmware, BT_FW.cfg and
+#            the amplifier tuning (aw87xxx_acf.bin, installed as aw87390_acf.bin)
+#   nvdata (ext4) /APCFG/APRDEB: the Wi-Fi NVRAM (MAC address, calibration)
+#            and the Bluetooth address
+# The internal storage is only read, never written: the kernel's UFS write
+# guard must be locked on, every UFS block device is set read-only, both file
+# systems are mounted ro,noload, and the UFS host is unbound again before udev
+# starts (system suspend is refused while it is bound). New files are also
+# linked into /run/kernel-overlays/firmware, so this boot finds them.
+#
+# Usage: rp4pro-firmware-import [--dry-run]
+#   --dry-run  always read both partitions (even if the firmware is complete)
+#              and list what would be copied; write nothing
+
+DST=/storage/.config/firmware
+RUNTIME_FW=/run/kernel-overlays/firmware
+WORK=/run/rp4pro-firmware-import
+UFS_HOST=11270000.ufshci
+UFS_MODULES="ufs_mediatek ufshcd_pltfrm phy_mtk_ufs ufshcd_core"
+# GPT entries on the user-data LU, in 512-byte sectors: name start size
+NVDATA_PART="nvdata 331840 131072"
+SUPER_PART="super 2834432 12582912"
+
+# vendor file, installed name, size, sha256 (Android fw 1.0.0.167, the set this
+# kernel's drivers were brought up with)
+GENERIC="
+WIFI_RAM_CODE_soc3_0_1a_1.bin WIFI_RAM_CODE_soc3_0_1a_1.bin 958040 fa129013b974418e51d29af28ffa0adfb1072abf7b6da13634ace3bba332ca00
+soc3_0_patch_wmmcu_1a_1_hdr.bin soc3_0_patch_wmmcu_1a_1_hdr.bin 5726 fb5b65399fe0d8f101c085ad4ae0f253f85a69710496d2a52fc7a1cbeddf85b9
+soc3_0_ram_wmmcu_1a_1_hdr.bin soc3_0_ram_wmmcu_1a_1_hdr.bin 49868 2f979a097c18c9dc8a57f026295831d8412e4671443e908f57c0a5fc6b6e3f0a
+soc3_0_ram_wifi_1a_1_hdr.bin soc3_0_ram_wifi_1a_1_hdr.bin 296916 2d900e5870211e23fa19eb92eb5807723353fe66d1db9f4232f518f8b6bfb88f
+soc3_0_ram_mcu_1a_1_hdr.bin soc3_0_ram_mcu_1a_1_hdr.bin 165376 3566ec8dc1ee255a0f86ec9b7b2123a1698e01dc0b386269993dd4c6147a31f6
+soc3_0_ram_bt_1a_1_hdr.bin soc3_0_ram_bt_1a_1_hdr.bin 671816 115777fa09b2c29d08e326cf1a748e8564c18ed37d1cf06c1b709d1816cda27a
+soc3_0_ram_bt_1_1_hdr.bin soc3_0_ram_bt_1_1_hdr.bin 671624 a892b89024a5906062efdd4475186d1a0906bb56591f0dfc5d773fa726366b6c
+BT_FW.cfg BT_FW.cfg 443 7696bb23a111a4632acdcf700ff9160d8eeaac8b07239719df968c2a8bf966b7
+BT_FW.cfg bt.cfg 443 7696bb23a111a4632acdcf700ff9160d8eeaac8b07239719df968c2a8bf966b7
+aw87xxx_acf.bin aw87390_acf.bin 1596 9ed83c972a9a1c589e39ccb1a097366eb78579db4ca60001ca11e7faba27f2ef
+"
+UNIT="mediatek/mt6893/WIFI mediatek/mt6893/BT_Addr"
+
+DRY_RUN=0
+case "$1" in
+	"") ;;
+	--dry-run) DRY_RUN=1 ;;
+	*) echo "Usage: $0 [--dry-run]" >&2; exit 2 ;;
+esac
+
+log() {
+	echo "rp4pro-firmware-import: $*" >&2
+	[ ${DRY_RUN} = 1 ] || echo "rp4pro-firmware-import: $*" > /dev/kmsg
+}
+
+missing() {
+	local _ _n _s _h f
+	while read -r _ _n _s _h; do
+		[ -n "${_n}" ] && [ ! -s "${DST}/${_n}" ] && echo "${_n}"
+	done <<< "${GENERIC}"
+	for f in ${UNIT}; do
+		[ -s "${DST}/${f}" ] || echo "${f}"
+	done
+}
+
+# true if anything is mounted on $1 or below it (no mountpoint(1) in the image)
+mounted_under() {
+	local _ m _
+	while read -r _ m _; do
+		case "${m}" in "$1"|"$1"/*) return 0 ;; esac
+	done < /proc/mounts
+	return 1
+}
+
+cleanup() {
+	local m
+	for m in "${WORK}/vendor" "${WORK}/nvdata"; do
+		mounted_under "${m}" || continue
+		umount "${m}" || log "cannot unmount ${m}"
+	done
+	if mounted_under "${WORK}"; then
+		log "${WORK} is still mounted: left in place"
+	else
+		rm -rf --one-file-system "${WORK}"
+	fi
+	for m in ${UFS_MODULES}; do
+		[ -d "/sys/module/${m}" ] || continue
+		rmmod "${m}" || log "cannot unload ${m}: the internal storage stays bound"
+	done
+}
+
+# the UFS partition with this GPT name, if it is where this handheld keeps it
+ufs_part() {
+	local name=$1 start=$2 size=$3 u d
+	for u in /sys/class/block/sd*/uevent; do
+		d=$(dirname "${u}")
+		case "$(readlink -f "${d}")" in */${UFS_HOST}/*) ;; *) continue ;; esac
+		grep -qx "PARTNAME=${name}" "${u}" || continue
+		if [ "$(cat "${d}/start")" != "${start}" ] || [ "$(cat "${d}/size")" != "${size}" ]; then
+			log "${name} is not where this handheld keeps it"
+			return 1
+		fi
+		basename "${d}"
+		return 0
+	done
+	return 1
+}
+
+# byte offset and size of vendor_a inside super, from the LP metadata (slot 0)
+vendor_extent() {
+	python3 -I - "$1" <<'PY'
+import hashlib
+import struct
+import sys
+
+with open(sys.argv[1], 'rb') as f:
+    f.seek(4096)
+    geo = f.read(4096)
+    magic, gsize = struct.unpack_from('<II', geo, 0)
+    if magic != 0x616C4467 or gsize > 4096:
+        sys.exit('no LP geometry')
+    zeroed = geo[:8] + bytes(32) + geo[40:gsize]
+    if hashlib.sha256(zeroed).digest() != geo[8:40]:
+        sys.exit('LP geometry checksum mismatch')
+    f.seek(4096 + 2 * 4096)
+    hdr = f.read(256)
+    magic, major, _minor, hsize = struct.unpack_from('<IHHI', hdr, 0)
+    if magic != 0x414C5030 or major != 10 or hsize > 256:
+        sys.exit('no LP metadata header')
+    zeroed = hdr[:12] + bytes(32) + hdr[44:hsize]
+    if hashlib.sha256(zeroed).digest() != hdr[12:44]:
+        sys.exit('LP header checksum mismatch')
+    tsize = struct.unpack_from('<I', hdr, 44)[0]
+    f.seek(4096 + 2 * 4096 + hsize)
+    tables = f.read(tsize)
+    if hashlib.sha256(tables).digest() != hdr[48:80]:
+        sys.exit('LP tables checksum mismatch')
+
+def table(off):
+    return struct.unpack_from('<III', hdr, off)
+
+poff, pnum, psz = table(80)
+eoff, _enum, esz = table(92)
+boff, bnum, bsz = table(116)
+if bnum < 1 or tables[boff + 24:boff + 60].rstrip(b'\0') != b'super':
+    sys.exit('LP block device 0 is not super')
+found = []
+for i in range(pnum):
+    p = tables[poff + i * psz:poff + (i + 1) * psz]
+    if p[:36].rstrip(b'\0') == b'vendor_a':
+        found.append(struct.unpack_from('<III', p, 40))
+if len(found) != 1:
+    sys.exit('vendor_a not found once in LP metadata')
+first, count, _group = found[0]
+if count != 1:
+    sys.exit('vendor_a has %d extents: only one is supported' % count)
+nsec, ttype, tdata, tsrc = struct.unpack_from('<QIQI', tables, eoff + first * esz)
+if ttype != 0 or tsrc != 0:
+    sys.exit('vendor_a extent is not linear on super')
+print(tdata * 512, nsec * 512)
+PY
+}
+
+todo=$(missing)
+[ -z "${todo}" ] && [ ${DRY_RUN} = 0 ] && exit 0
+
+trap cleanup EXIT
+if mounted_under "${WORK}"; then
+	log "${WORK} is still mounted from an earlier run"
+	exit 1
+fi
+rm -rf --one-file-system "${WORK}" &&
+	mkdir -p "${WORK}/vendor" "${WORK}/nvdata" "${WORK}/out/mediatek/mt6893" ||
+	{ log "cannot create ${WORK}"; exit 1; }
+
+# blacklisted on the command line, so only this explicit load binds the host
+for m in ufshcd_core phy_mtk_ufs ufshcd_pltfrm ufs_mediatek; do
+	modprobe "${m}" || { log "cannot load ${m}"; exit 1; }
+done
+if [ "$(cat /sys/module/ufshcd_core/parameters/wp_guard)" != "Y" ]; then
+	log "UFS write guard is not on: not touching the internal storage"
+	exit 1
+fi
+
+# the UFS scan is asynchronous: wait for both partitions, at most 10 s
+for _ in $(seq 1 50); do
+	nvdata=$(ufs_part ${NVDATA_PART}) && super=$(ufs_part ${SUPER_PART}) && break
+	sleep 0.2
+done
+if [ -z "${nvdata}" ] || [ -z "${super}" ]; then
+	log "nvdata or super not found on the internal storage"
+	exit 1
+fi
+
+for d in /sys/class/block/sd*; do
+	case "$(readlink -f "${d}")" in */${UFS_HOST}/*) ;; *) continue ;; esac
+	blockdev --setro "/dev/$(basename "${d}")" ||
+		{ log "cannot set $(basename "${d}") read-only"; exit 1; }
+done
+
+if ! extent=$(vendor_extent "/dev/${super}"); then
+	log "cannot read the vendor_a location from super"
+	exit 1
+fi
+read -r voff vsize <<< "${extent}"
+mount -t ext4 -o "ro,noload,nodev,nosuid,noexec,loop,offset=${voff},sizelimit=${vsize}" \
+	"/dev/${super}" "${WORK}/vendor" || { log "cannot mount vendor_a read-only"; exit 1; }
+mount -t ext4 -o ro,noload,nodev,nosuid,noexec "/dev/${nvdata}" "${WORK}/nvdata" ||
+	{ log "cannot mount nvdata read-only"; exit 1; }
+
+# generic files: only the known set, byte for byte
+while read -r src name size sum; do
+	[ -n "${name}" ] || continue
+	f="${WORK}/vendor/firmware/${src}"
+	if [ "$(stat -c %s "${f}" 2>/dev/null)" != "${size}" ] ||
+	   [ "$(sha256sum < "${f}" | cut -d' ' -f1)" != "${sum}" ]; then
+		log "vendor ${src} is missing or not the known version"
+		exit 1
+	fi
+	cp "${f}" "${WORK}/out/${name}" || { log "cannot copy vendor ${src}"; exit 1; }
+done <<< "${GENERIC}"
+
+# per-unit files: sizes and address checks only, content never printed
+wifi="${WORK}/nvdata/APCFG/APRDEB/WIFI"
+bdaddr="${WORK}/nvdata/APCFG/APRDEB/BT_Addr"
+if [ "$(stat -c %s "${wifi}" 2>/dev/null)" != "6146" ] ||
+   [ "$(stat -c %s "${bdaddr}" 2>/dev/null)" != "440" ]; then
+	log "nvdata has no Wi-Fi NVRAM or Bluetooth address of the expected size"
+	exit 1
+fi
+cp "${wifi}" "${WORK}/out/mediatek/mt6893/WIFI" || { log "cannot copy the Wi-Fi NVRAM"; exit 1; }
+# the NV item starts with the address in display order; the driver wants it reversed
+read -r -a b <<< "$(od -An -tx1 -N6 "${bdaddr}")"
+if [ "${#b[@]}" != 6 ] || [ "${b[*]}" = "00 00 00 00 00 00" ] ||
+   [ "${b[*]}" = "ff ff ff ff ff ff" ] || [ $((0x${b[0]} & 1)) = 1 ]; then
+	log "nvdata Bluetooth address is blank or not unicast"
+	exit 1
+fi
+printf "\\x${b[5]}\\x${b[4]}\\x${b[3]}\\x${b[2]}\\x${b[1]}\\x${b[0]}" \
+	> "${WORK}/out/mediatek/mt6893/BT_Addr" || { log "cannot write the Bluetooth address"; exit 1; }
+
+for m in "${WORK}/vendor" "${WORK}/nvdata"; do
+	umount "${m}" || { log "cannot unmount ${m}"; exit 1; }
+done
+for m in ${UFS_MODULES}; do
+	rmmod "${m}" || { log "cannot unload ${m}"; exit 1; }
+done
+
+if [ ${DRY_RUN} = 1 ]; then
+	echo "read from the internal storage, nothing written; for ${DST}:"
+	for f in $(cd "${WORK}/out" && find . -type f | sed 's|^\./||' | sort); do
+		if echo "${todo}" | grep -qx "${f}"; then
+			echo "  would copy ${f} ($(stat -c %s "${WORK}/out/${f}") bytes)"
+		else
+			echo "  already there, kept: ${f} (read ${f}: $(stat -c %s "${WORK}/out/${f}") bytes)"
+		fi
+	done
+	exit 0
+fi
+
+ret=0
+for f in ${todo}; do
+	mkdir -p "$(dirname "${DST}/${f}")" &&
+	cp "${WORK}/out/${f}" "${DST}/${f}.new" &&
+	mv "${DST}/${f}.new" "${DST}/${f}" || { ret=1; break; }
+	if [ -d "${RUNTIME_FW}" ]; then
+		mkdir -p "$(dirname "${RUNTIME_FW}/${f}")" &&
+		ln -sf "${DST}/${f}" "${RUNTIME_FW}/${f}" || log "cannot link ${f} into ${RUNTIME_FW}"
+	fi
+done
+sync
+if [ ${ret} = 0 ]; then
+	log "copied $(echo "${todo}" | wc -l) firmware files from the internal storage"
+else
+	log "could not write ${DST}"
+fi
+exit ${ret}

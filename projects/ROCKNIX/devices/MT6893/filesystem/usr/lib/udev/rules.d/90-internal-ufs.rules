@@ -1,0 +1,3 @@
+# The internal UFS drive holds the handheld's Android partitions: keep every
+# automounter away from all of its LUNs and partitions.
+SUBSYSTEM=="block", KERNELS=="11270000.ufshci", ENV{UDISKS_IGNORE}="1"

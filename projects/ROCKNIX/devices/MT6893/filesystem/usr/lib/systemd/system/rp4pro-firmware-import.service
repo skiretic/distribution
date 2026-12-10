@@ -1,0 +1,15 @@
+[Unit]
+Description=RP4 Pro firmware import from the internal storage (read only)
+DefaultDependencies=no
+ConditionPathExists=!/storage/.config/rp4pro/no-firmware-import
+Before=systemd-udevd.service systemd-udev-trigger.service systemd-modules-load.service sysinit.target shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=120
+ExecStart=/usr/bin/rp4pro-firmware-import
+
+[Install]
+WantedBy=sysinit.target

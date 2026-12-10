@@ -7,8 +7,8 @@
 #   conninfra -> connfem -> wmt_chrdev_wifi -> wlan_drv_gen4m_6893 autopower=0,
 #   echo 1 > /dev/wmtWifi (power on + firmware) -> wlan0, then btif_drv ->
 #   bt_drv_6893 -> hci0.
-# Firmware + nvram: the private mt6893-firmware package (never in a public
-# repo).  Country: wifi.cfg ("Country US") read by the driver at power-on;
+# Firmware + nvram: copied from the handheld's own Android partitions by
+# rp4pro-firmware-import (or the optional private mt6893-firmware package).  Country: wifi.cfg ("Country US") read by the driver at power-on;
 # the image-36 driver ignores cfg80211 hints, so ROCKNIX wifictl's
 # `iw reg set` cannot dead-lock rtnl (wifi-bt.md s13, kernel 5856f352c).
 # Kill switch: /storage/.config/rp4pro/no-wireless (nothing is loaded).
@@ -27,8 +27,8 @@ if [ -e /storage/.config/rp4pro/no-wireless ]; then
 	log "kill switch /storage/.config/rp4pro/no-wireless present: nothing loaded"
 	exit 0
 fi
-if [ ! -e /usr/lib/firmware/WIFI_RAM_CODE_soc3_0_1a_1.bin ]; then
-	log "vendor Wi-Fi firmware missing (image built without MT6893_FIRMWARE_DIR): nothing loaded"
+if [ ! -e /usr/lib/firmware/WIFI_RAM_CODE_soc3_0_1a_1.bin ] || [ ! -e /usr/lib/firmware/mediatek/mt6893/WIFI ]; then
+	log "vendor Wi-Fi firmware missing (see rp4pro-firmware-import in the journal): nothing loaded"
 	exit 0
 fi
 wifi_on() {
