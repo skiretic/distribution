@@ -64,8 +64,8 @@
   # Displayserver to use (wl / no)
     DISPLAYSERVER="wl"
 
-  # Windowmanager to use (weston / swaywm-env / no)
-    WINDOWMANAGER="swaywm-env"
+  # Windowmanager to use (kwin-env / no)
+    WINDOWMANAGER="kwin-env"
 
   # Additional drivers to install:
   # The vendor Wi-Fi/BT stack (gen4m, conninfra, btif) builds in-tree as
