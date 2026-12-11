@@ -27,7 +27,9 @@ fi
 # 32-bit build's processor is "arm") instead of the GL 3.2 one.
 case ${DEVICE} in
   MT6893)
-    PKG_CMAKE_OPTS_TARGET+=" -DDAEDALUS_GL=OFF -DDAEDALUS_GLES=ON"
+    # cmake options only in the 32-bit (cmake) build; the aarch64 package
+    # is a manual copy of its install.
+    [ "${ARCH}" != "aarch64" ] && PKG_CMAKE_OPTS_TARGET+=" -DDAEDALUS_GL=OFF -DDAEDALUS_GLES=ON"
     DAEDALUS_GLDIR="SysGLES"
     ;;
   *)
