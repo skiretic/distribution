@@ -47,24 +47,24 @@ case ${DEVICE} in
     ;;
   MT6893)
     # Retroid Pocket 4 Pro.  The kernel is the local rp4pro tree (MT6891-Mainline
-    # based 7.3.4), branch rp4pro-rocknix42 = a2069f8ab: rp4pro-next 303ec6da0
+    # based 7.3.4), branch rp4pro-rocknix43 = 5f0d2685e: rp4pro-next 303ec6da0
     # (Batocera image 48's kernel; it carries the UFS RO lock with the boot_a write
     # window that the initramfs uses to install the boot_a image of an update, see
-    # device.init) + the opt-in GPU overclock rows and VGPU offset (rp4pro-gpuoc,
-    # 5103f89f7) + system suspend at spm_lvl 3 with the RO lock
-    # (CONFIG_SCSI_UFS_RP4PRO_SLEEP).
+    # device.init) + system suspend at spm_lvl 3 with the RO lock
+    # (CONFIG_SCSI_UFS_RP4PRO_SLEEP).  The GPU overclock (5103f89f7) is reverted:
+    # the GPU table and panfrost devfreq are 303ec6da0's.
     # The board DT is linked into the Image (CONFIG_MT6893_EMBEDDED_DTB_*) and
     # replaces LK's tree in setup_arch(), so the boot_a dtb section stays stock.
     # It comes from a local tarball made with git archive (.git excluded):
-    #   git -C /Volumes/rp4build/mt6891-linux archive --format=tar --prefix=linux/ a2069f8ab \
-    #     | gzip -n -9 > /Volumes/rp4build/rocknix42-work/linux-mt6893-rocknix42.tar.gz
+    #   git -C /Volumes/rp4build/mt6891-linux archive --format=tar --prefix=linux/ 5f0d2685e \
+    #     | gzip -n -9 > /Volumes/rp4build/rocknix43-work/linux-mt6893-rocknix43.tar.gz
     # MT6893_KERNEL_TARBALL overrides the path; MT6893_KERNEL_VERSION names the
-    # build dir (use the commit, e.g. "rp4pro-rocknix42-a2069f8abc").
+    # build dir (use the commit, e.g. "rp4pro-rocknix43-5f0d2685e").
     # ROCKNIX's generic mainline/7.3 patches are not applied: they are not needed
     # here and two of them do not apply to this tree;
     # devices/MT6893/patches/linux/*.patch still apply.
-    PKG_VERSION="${MT6893_KERNEL_VERSION:-rp4pro-rocknix42-a2069f8abc}"
-    PKG_URL="file://${MT6893_KERNEL_TARBALL:-/Volumes/rp4build/rocknix42-work/linux-mt6893-rocknix42.tar.gz}"
+    PKG_VERSION="${MT6893_KERNEL_VERSION:-rp4pro-rocknix43-5f0d2685e}"
+    PKG_URL="file://${MT6893_KERNEL_TARBALL:-/Volumes/rp4build/rocknix43-work/linux-mt6893-rocknix43.tar.gz}"
     PKG_SHA256=""
     PKG_PATCH_DIRS="${DEVICE}"
     # perf from this tree is untested with the ROCKNIX toolchain
