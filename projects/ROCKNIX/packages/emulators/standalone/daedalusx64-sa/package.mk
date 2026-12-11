@@ -22,6 +22,19 @@ elif [ "${OPENGLES_SUPPORT}" = yes ]; then
   PKG_DEPENDS_TARGET+=" ${OPENGLES}"
 fi
 
+# Mali-G77 (panfrost): desktop GL 3.1 only, GLES 3.1 in full.  Use
+# Daedalus's GLES 3.1 renderer (upstream picks it only for aarch64, and the
+# 32-bit build's processor is "arm") instead of the GL 3.2 one.
+case ${DEVICE} in
+  MT6893)
+    PKG_CMAKE_OPTS_TARGET+=" -DDAEDALUS_GL=OFF -DDAEDALUS_GLES=ON"
+    DAEDALUS_GLDIR="SysGLES"
+    ;;
+  *)
+    DAEDALUS_GLDIR="SysGL"
+    ;;
+esac
+
 post_unpack() {
   sed -i 's|message (${CMAKE_CXX_FLAGS_RELEASE})|message("${CMAKE_CXX_FLAGS_RELEASE}")|g' ${PKG_BUILD}/Source/CMakeLists.txt
 }
@@ -38,6 +51,6 @@ makeinstall_target() {
       cp -a ${PKG_BUILD}/.${TARGET_NAME}/Source/daedalus ${INSTALL}/usr/config/DaedalusX64/daedalus
       cp -a ${PKG_DIR}/config/* ${INSTALL}/usr/config/DaedalusX64
       cp -a ${PKG_BUILD}/Data/* ${INSTALL}/usr/config/DaedalusX64
-      cp -a ${PKG_BUILD}/Source/SysGL/HLEGraphics/n64.psh ${INSTALL}/usr/config/DaedalusX64
+      cp -a ${PKG_BUILD}/Source/${DAEDALUS_GLDIR}/HLEGraphics/n64.psh ${INSTALL}/usr/config/DaedalusX64
   fi
 }
