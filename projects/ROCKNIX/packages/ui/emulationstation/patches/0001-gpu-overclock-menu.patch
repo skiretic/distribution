@@ -1,0 +1,259 @@
+From 47c1ae89f811e2c792a56421f107fa49b3dbe7b4 Mon Sep 17 00:00:00 2001
+From: skiretic <110794507+skiretic@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 20:05:53 -0500
+Subject: [PATCH] GPU OVERCLOCK menu driven by a device hook
+
+System settings > PERFORMANCE gets a "GPU OVERCLOCK" submenu when a devfreq
+GPU offers overclock rows (/sys/class/devfreq/*/device/stock_max_freq) and the
+device provides the hook /usr/bin/gpu-overclock.  The hook owns the settings
+and the hardware; ES only shows what it lists and passes the choice on:
+
+  get                    key=value: profile, maxfreq, voltoffset, stock,
+                         status, last (a setting dropped after a crash)
+  profiles               "id|label" lines
+  list / offsets         max clocks (Hz) / voltage offsets (mV)
+  set profile ID         set custom HZ MV         restore
+  test MINUTES           stability test; progress lines, last line = result
+  notice                 a one-time message, shown once ES is up
+
+Menu: status line, RESTORE <last> (only after a crash), PROFILE, ADVANCED
+(MAX GPU CLOCK, GPU VOLTAGE OFFSET), RUN STABILITY TEST (5 MIN).  Changes
+apply when the menu closes (no reboot); the test applies them first.
+No device names in ES.
+---
+ es-app/src/ApiSystem.cpp    |  14 ++++
+ es-app/src/ApiSystem.h      |   5 ++
+ es-app/src/guis/GuiMenu.cpp | 136 ++++++++++++++++++++++++++++++++++++
+ es-app/src/guis/GuiMenu.h   |   1 +
+ es-app/src/main.cpp         |  11 +++
+ 5 files changed, 167 insertions(+)
+
+diff --git a/es-app/src/ApiSystem.cpp b/es-app/src/ApiSystem.cpp
+index eab919b..768ac0f 100644
+--- a/es-app/src/ApiSystem.cpp
++++ b/es-app/src/ApiSystem.cpp
+@@ -2089,6 +2089,20 @@ std::vector<std::string> ApiSystem::executeEnumerationScript(const std::string c
+ 	return res;
+ }
+ 
++const std::string ApiSystem::GPU_OVERCLOCK_HOOK = "/usr/bin/gpu-overclock";
++
++bool ApiSystem::hasGpuOverclock()
++{
++	if (!Utils::FileSystem::exists(GPU_OVERCLOCK_HOOK))
++		return false;
++
++	for (auto& dev : Utils::FileSystem::getDirContent("/sys/class/devfreq"))
++		if (Utils::FileSystem::exists(dev + "/device/stock_max_freq"))
++			return true;
++
++	return false;
++}
++
+ std::vector<std::string> ApiSystem::executeScriptLegacy(const std::string& command) {
+ 	std::vector<std::string> vec;
+ 	executeScriptLegacy(command, [&vec](const std::string& line) {
+diff --git a/es-app/src/ApiSystem.h b/es-app/src/ApiSystem.h
+index f1efb18..b4ceefa 100644
+--- a/es-app/src/ApiSystem.h
++++ b/es-app/src/ApiSystem.h
+@@ -433,6 +433,11 @@ public:
+ 	static std::pair<std::string, int> executeScriptLegacy(const std::string& command, const std::function<void(const std::string)>& func);
+ 	static std::vector<std::string> executeScriptLegacy(const std::string& command);
+ 
++	// GPU overclock: a device hook driving a devfreq GPU with overclock rows
++	// (commands: get, profiles, list, offsets, set, restore, test, notice)
++	static const std::string GPU_OVERCLOCK_HOOK;
++	static bool hasGpuOverclock();
++
+ protected:
+ 	ApiSystem();
+ 
+diff --git a/es-app/src/guis/GuiMenu.cpp b/es-app/src/guis/GuiMenu.cpp
+index 85883e9..c430c2c 100644
+--- a/es-app/src/guis/GuiMenu.cpp
++++ b/es-app/src/guis/GuiMenu.cpp
+@@ -591,6 +591,139 @@ void GuiMenu::openZramSettings()
+ 	mWindow->pushGui(s);
+ }
+ 
++static std::string gpuOcMhz(const std::string& hz)
++{
++	return std::to_string(atoll(hz.c_str()) / 1000000) + " MHZ";
++}
++
++// Runs the GPU overclock hook; its last output line is the message for the user.
++static bool gpuOcRun(const std::string& args, std::string& message, const std::function<void(const std::string)>& progress = nullptr)
++{
++	message.clear();
++	auto ret = ApiSystem::executeScriptLegacy(ApiSystem::GPU_OVERCLOCK_HOOK + " " + args + " 2>&1", [&message, progress](const std::string line)
++	{
++		message = line;
++		if (progress != nullptr)
++			progress(line);
++	});
++	return ret.second == 0;
++}
++
++// GPU OVERCLOCK: shown when the GPU's devfreq device offers overclock rows
++// (stock_max_freq) and the device provides the hook (ApiSystem::hasGpuOverclock).
++// The hook owns the settings (gpu.oc.*) and the hardware: ES only shows its
++// lists and passes the choice on, and every change applies at once.
++void GuiMenu::openGpuOverclockSettings()
++{
++	Window* window = mWindow;
++	std::map<std::string, std::string> values;
++	for (auto& line : ApiSystem::executeScriptLegacy(ApiSystem::GPU_OVERCLOCK_HOOK + " get"))
++	{
++		auto idx = line.find('=');
++		if (idx != std::string::npos)
++			values[line.substr(0, idx)] = line.substr(idx + 1);
++	}
++
++	std::string profile = values["profile"];
++	std::string maxFreq = values["maxfreq"];
++	std::string voltOffset = values["voltoffset"];
++	std::string stockFreq = values["stock"];
++
++	auto s = new GuiSettings(window, _("GPU OVERCLOCK").c_str());
++
++	auto theme = ThemeData::getMenuTheme();
++	s->addWithLabel(_("STATUS"), std::make_shared<TextComponent>(window, values["status"], theme->Text.font, theme->Text.color));
++
++	if (!values["last"].empty())
++	{
++		std::string last = values["last"];
++		s->addEntry(_("RESTORE") + " " + last, false, [this, window, s, last]
++		{
++			window->pushGui(new GuiMsgBox(window, _("THE GPU OVERCLOCK WAS SWITCHED OFF AFTER THE SYSTEM DID NOT SHUT DOWN NORMALLY. USE IT AGAIN?") + "\n" + last, _("YES"), [this, window, s]
++			{
++				std::string msg;
++				if (!gpuOcRun("restore", msg))
++					window->pushGui(new GuiMsgBox(window, msg));
++				delete s;
++				openGpuOverclockSettings();
++			}, _("NO"), nullptr));
++		});
++	}
++
++	auto optionsProfile = std::make_shared<OptionListComponent<std::string> >(window, _("PROFILE"), false);
++	for (auto& line : ApiSystem::executeScriptLegacy(ApiSystem::GPU_OVERCLOCK_HOOK + " profiles"))
++	{
++		auto idx = line.find('|');
++		if (idx != std::string::npos)
++			optionsProfile->add(line.substr(idx + 1), line.substr(0, idx), line.substr(0, idx) == profile);
++	}
++	if (!optionsProfile->hasSelection())
++		optionsProfile->selectFirstItem();
++	s->addWithDescription(_("PROFILE"), _("Higher GPU clocks than stock. Units differ: run the stability test after a change."), optionsProfile);
++
++	s->addGroup(_("ADVANCED"));
++
++	auto optionsMaxFreq = std::make_shared<OptionListComponent<std::string> >(window, _("MAX GPU CLOCK"), false);
++	for (auto& hz : ApiSystem::executeScriptLegacy(ApiSystem::GPU_OVERCLOCK_HOOK + " list"))
++		optionsMaxFreq->add(gpuOcMhz(hz) + (hz == stockFreq ? " (" + _("STOCK") + ")" : ""), hz, hz == maxFreq);
++	if (!optionsMaxFreq->hasSelection())
++		optionsMaxFreq->selectFirstItem();
++	s->addWithLabel(_("MAX GPU CLOCK"), optionsMaxFreq);
++
++	auto optionsOffset = std::make_shared<OptionListComponent<std::string> >(window, _("GPU VOLTAGE OFFSET"), false);
++	for (auto& mv : ApiSystem::executeScriptLegacy(ApiSystem::GPU_OVERCLOCK_HOOK + " offsets"))
++		optionsOffset->add(mv + " MV", mv, mv == voltOffset);
++	if (!optionsOffset->hasSelection())
++		optionsOffset->selectFirstItem();
++	s->addWithDescription(_("GPU VOLTAGE OFFSET"), _("Added to the GPU voltage at every clock. Below 0 saves power, too low crashes."), optionsOffset);
++
++	// Applies a changed choice once: a changed clock/offset is a custom setting.
++	auto applied = std::make_shared<bool>(false);
++	auto applyChanges = [window, applied, optionsProfile, optionsMaxFreq, optionsOffset, profile, maxFreq, voltOffset]()
++	{
++		if (*applied)
++			return;
++		*applied = true;
++
++		std::string args;
++		if (optionsMaxFreq->getSelected() != maxFreq || optionsOffset->getSelected() != voltOffset)
++			args = "set custom " + optionsMaxFreq->getSelected() + " " + optionsOffset->getSelected();
++		else if (optionsProfile->getSelected() != profile)
++			args = "set profile " + optionsProfile->getSelected();
++		else
++			return;
++
++		std::string msg;
++		if (!gpuOcRun(args, msg))
++			window->pushGui(new GuiMsgBox(window, msg));
++	};
++	s->addSaveFunc(applyChanges);
++
++	s->addEntry(_("RUN STABILITY TEST (5 MIN)"), false, [this, window, s, applyChanges]
++	{
++		window->pushGui(new GuiMsgBox(window, _("RUN THE GPU AT THIS SETTING UNDER FULL LOAD FOR 5 MINUTES? IF THE GPU REPORTS ERRORS, THE PREVIOUS SETTING COMES BACK."), _("YES"), [this, window, s, applyChanges]
++		{
++			applyChanges();
++			delete s;
++
++			window->pushGui(new GuiLoading<std::pair<bool, std::string>>(window, _("GPU STABILITY TEST"),
++				[](IGuiLoadingHandler* gui)
++				{
++					std::string msg;
++					bool ok = gpuOcRun("test 5", msg, [gui](const std::string line) { gui->setText(line); });
++					return std::pair<bool, std::string>(ok, msg);
++				},
++				[this, window](std::pair<bool, std::string> result)
++				{
++					openGpuOverclockSettings();
++					window->pushGui(new GuiMsgBox(window, result.second));
++				}));
++		}, _("NO"), nullptr));
++	});
++
++	window->pushGui(s);
++}
++
+ void GuiMenu::openDmdSettings()
+ {
+ 	auto s = new GuiSettings(mWindow, _("DMD").c_str());
+@@ -2277,6 +2410,9 @@ void GuiMenu::openSystemSettings()
+ 		Utils::Platform::runSystemCommand("/usr/bin/sh -lc \". /etc/profile.d/099-freqfunctions; gpu_performance_level "+ optionsGpuGovernors->getSelected() + "\"", "", nullptr);
+ 	});
+ 
++	if (ApiSystem::hasGpuOverclock())
++		s->addEntry(_("GPU OVERCLOCK"), true, [this] { openGpuOverclockSettings(); });
++
+ 	if (Utils::Platform::GetEnv("DEVICE_TURBO_MODE") == "true"){
+ 		// Add option to enable turbo mode overclocking
+ 		auto turbo_mode = std::make_shared<SwitchComponent>(mWindow);
+diff --git a/es-app/src/guis/GuiMenu.h b/es-app/src/guis/GuiMenu.h
+index 4ed6ee1..0a5524a 100644
+--- a/es-app/src/guis/GuiMenu.h
++++ b/es-app/src/guis/GuiMenu.h
+@@ -58,6 +58,7 @@ private:
+         void openSystemInformations();
+         void openServicesSettings();
+         void openZramSettings();
++        void openGpuOverclockSettings();
+         void openMultiScreensSettings();
+         void openDmdSettings();
+         void openDeveloperSettings();
+diff --git a/es-app/src/main.cpp b/es-app/src/main.cpp
+index edd28e1..a6cc7b7 100644
+--- a/es-app/src/main.cpp
++++ b/es-app/src/main.cpp
+@@ -671,6 +671,17 @@ int main(int argc, char* argv[])
+ 		std::remove(markerFile.c_str());
+ 	}
+ 
++	// A notice from the GPU overclock hook (e.g. the overclock was switched off
++	// after a crash), shown once
++	if (ApiSystem::hasGpuOverclock())
++	{
++		std::string notice;
++		for (auto& line : ApiSystem::executeScriptLegacy(ApiSystem::GPU_OVERCLOCK_HOOK + " notice"))
++			notice += (notice.empty() ? "" : "\n\n") + line;
++		if (!notice.empty())
++			window.pushGui(new GuiMsgBox(&window, notice, _("OK")));
++	}
++
+ 	// Create a flag in  temporary directory to signal READY state
+ 	ApiSystem::getInstance()->setReadyFlag();
+ 
