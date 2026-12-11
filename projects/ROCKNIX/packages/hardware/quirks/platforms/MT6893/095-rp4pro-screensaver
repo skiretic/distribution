@@ -1,0 +1,11 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+# MT6893 (Retroid Pocket 4 Pro): hook EmulationStation's screensaver events,
+# so the "black" screensaver turns the panel off (/usr/bin/rp4pro-screensaver).
+# /var/run is a tmpfs: made again at every boot.
+
+for EVENT in screensaver-start screensaver-stop; do
+  mkdir -p /var/run/emulationstation/scripts/${EVENT}
+  ln -sf /usr/bin/rp4pro-screensaver \
+    /var/run/emulationstation/scripts/${EVENT}/rp4pro-screensaver
+done

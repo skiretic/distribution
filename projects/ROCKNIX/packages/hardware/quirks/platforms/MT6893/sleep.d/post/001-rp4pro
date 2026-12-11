@@ -11,5 +11,9 @@
 MODE=$(cat /run/rp4pro/perfmode 2>/dev/null)
 rp4pro_mode "${MODE:-normal}" || rp4pro_mode normal
 
+# Panel back on: the "black" screensaver hook (rp4pro-screensaver) may have
+# turned it off before a power-key sleep.
+echo 0 > /sys/class/backlight/backlight/bl_power 2>/dev/null
+
 mkdir -p /run/rp4pro
 touch /run/rp4pro/sleep-post

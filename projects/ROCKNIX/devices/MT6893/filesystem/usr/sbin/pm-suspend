@@ -1,0 +1,7 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+# MT6893 (Retroid Pocket 4 Pro): EmulationStation's "suspend" screensaver
+# needs /usr/sbin/pm-suspend and /usr/bin/pm-is-supported (pm-utils, not in
+# ROCKNIX); without them ES quietly uses "black".  Suspend the way the power
+# key does (logind -> systemd-suspend -> the ROCKNIX sleep hooks).
+exec systemctl suspend

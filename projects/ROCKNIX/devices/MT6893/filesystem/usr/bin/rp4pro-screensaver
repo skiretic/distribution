@@ -1,0 +1,21 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+# MT6893 (Retroid Pocket 4 Pro): EmulationStation screensaver hook.
+# ES's "black" screensaver only draws a black frame and leaves the backlight
+# on.  ES runs this from /var/run/emulationstation/scripts/screensaver-start/
+# (argument: the behavior) and .../screensaver-stop/ (quirk
+# 095-rp4pro-screensaver makes the links at boot).  Start with "black" turns
+# the panel off with bl_power (FB_BLANK_POWERDOWN; brightness is kept); stop
+# turns it back on.  "suspend" is left alone: ES then calls pm-suspend.
+
+BL=/sys/class/backlight/backlight/bl_power
+
+case "$(basename "$(dirname "$0")")" in
+  screensaver-start)
+    [ "$1" = "black" ] && echo 4 > "${BL}"
+    ;;
+  screensaver-stop)
+    echo 0 > "${BL}"
+    ;;
+esac
+exit 0

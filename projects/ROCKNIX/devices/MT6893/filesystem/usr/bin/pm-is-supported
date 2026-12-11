@@ -1,0 +1,13 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+# MT6893 (Retroid Pocket 4 Pro): the pm-utils check EmulationStation runs
+# before it offers its "suspend" screensaver (see /usr/sbin/pm-suspend).
+# Only --suspend is supported (s2idle, /sys/power/state "freeze").
+case "$1" in
+  --suspend)
+    grep -qw freeze /sys/power/state
+    ;;
+  *)
+    exit 1
+    ;;
+esac
