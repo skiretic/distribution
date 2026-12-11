@@ -188,6 +188,11 @@ function find_games() {
     do
       ROOTDEV=$(echo ${DEV} | sed -e "s#^/.*/##g" -e "s#p[0-9].*\$##g")
       log $0 "Inspecting ${DEV}."
+      if udevadm info --query=property --name="${DEV}" 2>/dev/null | grep -qx "UDISKS_IGNORE=1"
+      then
+        log $0 "Device ${DEV} is marked UDISKS_IGNORE (internal storage), ignoring."
+        continue
+      fi
       SIZE=$(awk '/'${ROOTDEV}'$/ {print $3}' /proc/partitions)
       if (( ${SIZE} <= 8388608 ))
       then
