@@ -2,8 +2,8 @@
 # Copyright (C) 2026-present ROCKNIX (https://github.com/ROCKNIX)
 
 PKG_NAME="valkyrie"
-PKG_VERSION="3d2be7f9d95ec0ced781d3b46fe5297f2b80cceb"
-PKG_SHA256="82ddbfa9f1075e78eba7faee765063c95e8f1e53edb31390803d0cca722b5257"
+PKG_VERSION="c4d27f8dd55cfdd40f0bfe73d068a546cb2b60ad"
+PKG_SHA256="5b0e671c34e1563076149e6071b590a05e067c13a99d158cbb2e895b78cb1117"
 PKG_LICENSE="MIT"
 PKG_SITE="https://github.com/skiretic/valkyrie"
 PKG_URL="${PKG_SITE}/archive/${PKG_VERSION}.tar.gz"
