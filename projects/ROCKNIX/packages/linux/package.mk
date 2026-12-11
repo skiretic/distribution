@@ -47,19 +47,22 @@ case ${DEVICE} in
     ;;
   MT6893)
     # Retroid Pocket 4 Pro.  The kernel is the local rp4pro tree (MT6891-Mainline
-    # based 7.3.4), branch rp4pro-rocknix39 = rp4pro-next 303ec6da0 (Batocera image
-    # 48's kernel; it carries the UFS RO lock with the boot_a write window that the
-    # initramfs uses to install the boot_a image of an update, see device.init).
+    # based 7.3.4), branch rp4pro-gpuoc3 = 5103f89f7: rp4pro-next 303ec6da0
+    # (Batocera image 48's kernel; it carries the UFS RO lock with the boot_a write
+    # window that the initramfs uses to install the boot_a image of an update, see
+    # device.init) + the opt-in GPU overclock rows and VGPU offset (rp4pro-gpuoc).
+    # The board DT is linked into the Image (CONFIG_MT6893_EMBEDDED_DTB_*) and
+    # replaces LK's tree in setup_arch(), so the boot_a dtb section stays stock.
     # It comes from a local tarball made with git archive (.git excluded):
-    #   git -C /Volumes/rp4build/mt6891-linux archive --format=tar --prefix=linux/ rp4pro-rocknix39 \
-    #     | gzip -n > /Volumes/rp4build/rocknix39-work/linux-mt6893-rocknix39.tar.gz
+    #   git -C /Volumes/rp4build/mt6891-linux archive --format=tar --prefix=linux/ 5103f89f7 \
+    #     | gzip -n -9 > /Volumes/rp4build/rocknix41-work/linux-mt6893-gpuoc41.tar.gz
     # MT6893_KERNEL_TARBALL overrides the path; MT6893_KERNEL_VERSION names the
-    # build dir (use the commit, e.g. "rp4pro-rocknix39-303ec6da0d").
+    # build dir (use the commit, e.g. "rp4pro-gpuoc3-5103f89f7d").
     # ROCKNIX's generic mainline/7.3 patches are not applied: they are not needed
     # here and two of them do not apply to this tree;
     # devices/MT6893/patches/linux/*.patch still apply.
-    PKG_VERSION="${MT6893_KERNEL_VERSION:-rp4pro-rocknix39}"
-    PKG_URL="file://${MT6893_KERNEL_TARBALL:-/Volumes/rp4build/rocknix39-work/linux-mt6893-rocknix39.tar.gz}"
+    PKG_VERSION="${MT6893_KERNEL_VERSION:-rp4pro-gpuoc3-5103f89f7d}"
+    PKG_URL="file://${MT6893_KERNEL_TARBALL:-/Volumes/rp4build/rocknix41-work/linux-mt6893-gpuoc41.tar.gz}"
     PKG_SHA256=""
     PKG_PATCH_DIRS="${DEVICE}"
     # perf from this tree is untested with the ROCKNIX toolchain
