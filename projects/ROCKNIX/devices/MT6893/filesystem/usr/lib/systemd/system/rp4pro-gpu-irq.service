@@ -1,0 +1,6 @@
+[Unit]
+Description=Retroid Pocket 4 Pro: panfrost job interrupt on cpu7
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/rp4pro-gpu-irq

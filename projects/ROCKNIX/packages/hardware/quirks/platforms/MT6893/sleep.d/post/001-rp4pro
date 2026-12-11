@@ -15,5 +15,9 @@ rp4pro_mode "${MODE:-normal}" || rp4pro_mode normal
 # turned it off before a power-key sleep.
 echo 0 > /sys/class/backlight/backlight/bl_power 2>/dev/null
 
+# GPU job interrupt back on cpu7 (a deep "mem" suspend offlines cpu7 and drops
+# it from the affinity; s2idle, the default, keeps it).
+/usr/bin/rp4pro-gpu-irq
+
 mkdir -p /run/rp4pro
 touch /run/rp4pro/sleep-post

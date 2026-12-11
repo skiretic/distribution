@@ -1,0 +1,21 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+# Retroid Pocket 4 Pro: pin the panfrost job interrupt to cpu7 (the prime
+# Cortex-A78). With job_irq_hard=1 (the default of this image's panfrost) a
+# finished GPU job is completed and the next one started from this interrupt,
+# so where it runs sets the pace of frames made of many tiny GPU jobs. On
+# image 42, cpu7 (mask 80) was the fastest choice; 70 (cpu4-6) was slower
+# (RP4-19). Nothing else on ROCKNIX sets IRQ affinity (no irqbalance).
+#
+# Run by rp4pro-gpu-irq.service, started from 98-rp4pro-gpu-irq.rules when
+# panfrost binds and when cpu7 comes back online (an offline CPU drops it
+# from every IRQ's affinity and getting it back does not restore that), and
+# from the post-resume sleep hook (a deep suspend offlines the CPUs without
+# a uevent). If cpu7 is offline the write fails and the next online fixes it.
+
+MASK=80
+for IRQ in $(awk '/panfrost-job/ { sub(":", "", $1); print $1 }' /proc/interrupts); do
+	echo "${MASK}" >"/proc/irq/${IRQ}/smp_affinity" 2>/dev/null ||
+		echo "rp4pro-gpu-irq: IRQ ${IRQ}: smp_affinity ${MASK} not set" >&2
+done
+exit 0

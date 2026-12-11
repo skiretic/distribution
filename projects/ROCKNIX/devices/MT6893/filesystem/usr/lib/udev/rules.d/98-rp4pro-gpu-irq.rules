@@ -1,0 +1,8 @@
+# Retroid Pocket 4 Pro: pin the panfrost job interrupt to cpu7 once panfrost
+# has bound (its IRQs are requested in probe, before the bind uevent; "add"
+# with the driver already set covers a bind before udevd started) and again
+# whenever cpu7 comes back online. Through rp4pro-gpu-irq.service, no work
+# in udev.
+ACTION=="bind", SUBSYSTEM=="platform", DRIVER=="panfrost", RUN+="/usr/bin/systemctl --no-block start rp4pro-gpu-irq.service"
+ACTION=="add", SUBSYSTEM=="platform", DRIVER=="panfrost", RUN+="/usr/bin/systemctl --no-block start rp4pro-gpu-irq.service"
+ACTION=="online", SUBSYSTEM=="cpu", KERNEL=="cpu7", RUN+="/usr/bin/systemctl --no-block start rp4pro-gpu-irq.service"
