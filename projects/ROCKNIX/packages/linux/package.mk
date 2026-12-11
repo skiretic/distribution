@@ -47,7 +47,7 @@ case ${DEVICE} in
     ;;
   MT6893)
     # Retroid Pocket 4 Pro.  The kernel is the local rp4pro tree (MT6891-Mainline
-    # based 7.3.4), branch rp4pro-rocknix43 = 42f87efaaf: rp4pro-next 303ec6da0
+    # based 7.3.4), branch rp4pro-rocknix44 = 2245935f41: rp4pro-next 303ec6da0
     # (Batocera image 48's kernel; it carries the UFS RO lock with the boot_a write
     # window that the initramfs uses to install the boot_a image of an update, see
     # device.init) + system suspend at spm_lvl 3 with the RO lock
@@ -56,20 +56,24 @@ case ${DEVICE} in
     # path (panfrost: two jobs per slot of one address space + GET_PARAM
     # 0x52503401 for Valkyrie, optional hard-IRQ job completion, optional
     # submit workqueue, job latency stats in debugfs) with job_irq_hard on by
-    # default (42f87efaaf) and submit_wq 0.
+    # default (42f87efaaf) and submit_wq 0.  Image 44 (2245935f41): the UFS
+    # drivers are built in (ROCKNIX can live in userdata, see device.init
+    # device_select_boot) and the RO lock has TWO compiled write windows on LUN 2,
+    # userdata 1927168..31231991 and boot_a 173312..189695
+    # (CONFIG_SCSI_UFS_RP4PRO_USERDATA_WINDOW + _BOOTA_WINDOW).
     # The board DT is linked into the Image (CONFIG_MT6893_EMBEDDED_DTB_*) and
     # replaces LK's tree in setup_arch(), so the boot_a dtb section stays stock.
     # It comes from a local tarball made with git archive (.git excluded):
-    #   git -C /Volumes/rp4build/mt6891-linux archive --format=tar --prefix=linux/ 42f87efaaf \
-    #     | gzip -n -9 > /Volumes/rp4build/rocknix43-work/linux-mt6893-rocknix43.tar.gz
-    #   sha256 c76d2d9a6c9c0f8ac6b84555795c7c70f3a51393c3b5a8df9c8f2d958a57e952
+    #   git -C /Volumes/rp4build/mt6891-linux archive --format=tar --prefix=linux/ 2245935f41 \
+    #     | gzip -n -9 > /Volumes/rp4build/rocknix44-work/linux-mt6893-rocknix44.tar.gz
+    #   sha256 8c1fb801fed10e66be4f6bddd89941767544a019887cfc6784d13ac25ae5f62e
     # MT6893_KERNEL_TARBALL overrides the path; MT6893_KERNEL_VERSION names the
-    # build dir (use the commit, e.g. "rp4pro-rocknix43-42f87efaaf").
+    # build dir (use the commit, e.g. "rp4pro-rocknix44-2245935f41").
     # ROCKNIX's generic mainline/7.3 patches are not applied: they are not needed
     # here and two of them do not apply to this tree;
     # devices/MT6893/patches/linux/*.patch still apply.
-    PKG_VERSION="${MT6893_KERNEL_VERSION:-rp4pro-rocknix43-42f87efaaf}"
-    PKG_URL="file://${MT6893_KERNEL_TARBALL:-/Volumes/rp4build/rocknix43-work/linux-mt6893-rocknix43.tar.gz}"
+    PKG_VERSION="${MT6893_KERNEL_VERSION:-rp4pro-rocknix44-2245935f41}"
+    PKG_URL="file://${MT6893_KERNEL_TARBALL:-/Volumes/rp4build/rocknix44-work/linux-mt6893-rocknix44.tar.gz}"
     PKG_SHA256=""
     PKG_PATCH_DIRS="${DEVICE}"
     # perf from this tree is untested with the ROCKNIX toolchain
