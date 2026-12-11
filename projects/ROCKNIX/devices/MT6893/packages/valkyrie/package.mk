@@ -2,8 +2,16 @@
 # Copyright (C) 2026-present ROCKNIX (https://github.com/ROCKNIX)
 
 PKG_NAME="valkyrie"
-PKG_VERSION="c4d27f8dd55cfdd40f0bfe73d068a546cb2b60ad"
-PKG_SHA256="5b0e671c34e1563076149e6071b590a05e067c13a99d158cbb2e895b78cb1117"
+# 94dd5ae235f = local branch valkyrie-v7-img43: c4d27f8dd55 (valkyrie: multiview +
+# vertex-ID guard) merged with 592731792b9 (valkyrie-v7-rp4-19: six tiler heaps
+# and no job bound on a kernel that answers GET_PARAM 0x52503401). The commit is
+# on no remote, so PKG_URL does not resolve: the source is seeded into
+# sources/valkyrie/ (with the .url and .sha256 stamps) from
+#   git archive --format=tar --prefix=valkyrie-<sha>/ <sha> | gzip -n
+# (made with macOS gzip; PKG_SHA256 is that file's). valkyrie:host must be
+# rebuilt from the same tree.
+PKG_VERSION="94dd5ae235fcc18a6b2724475e08dbb8377d1550"
+PKG_SHA256="2fdf5af014dae919a0ae5a117d9a619bfccb03a78cbfb56472d4fb35ed5bda02"
 PKG_LICENSE="MIT"
 PKG_SITE="https://github.com/skiretic/valkyrie"
 PKG_URL="${PKG_SITE}/archive/${PKG_VERSION}.tar.gz"
