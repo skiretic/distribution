@@ -23,3 +23,14 @@ if [ ! -e /storage/.config/rp4pro/batteryplus-default ]; then
   touch /storage/.config/rp4pro/batteryplus-default
   systemctl try-restart batteryplus.service 2>/dev/null || true
 fi
+
+# Fan profile: auto (the stock SMART curve) instead of ROCKNIX's "quiet"
+# default from system.cfg.  Once only (marker), and only while the profile is
+# still that default, so a profile chosen in EmulationStation is kept.
+if [ ! -e /storage/.config/rp4pro/cooling-default ]; then
+  mkdir -p /storage/.config/rp4pro
+  if [ "$(get_setting cooling.profile)" = "quiet" ]; then
+    set_setting cooling.profile auto
+  fi
+  touch /storage/.config/rp4pro/cooling-default
+fi
