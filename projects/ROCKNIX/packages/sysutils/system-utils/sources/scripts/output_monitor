@@ -25,10 +25,48 @@ _wp_audio_card() {
         /\[alsa\]/ { for (i = 1; i <= NF; i++) if ($i ~ /^[0-9]+$/) { print $i; exit } }'
 }
 
+# index of the profile named exactly $2 (the whole quoted name, so "HiFi" does
+# not match "HiFi (Headphones)")
 _wp_profile_index() {
     pw-cli enum-params "$1" EnumProfile 2>/dev/null | awk -v want="$2" '
         /Param:Profile:index/ { getline; idx = $2 }
-        /Param:Profile:name/  { getline; gsub(/"/, "", $2); if ($2 == want) { print idx; exit } }'
+        /Param:Profile:name/  { getline; sub(/^[^"]*"/, ""); sub(/"[^"]*$/, ""); if ($0 == want) { print idx; exit } }'
+}
+
+# profile for the internal outputs.  A device may ship
+# /usr/bin/audio_internal_profile, which prints the profile name to use now
+# (e.g. from its jack controls).  Otherwise "HiFi"; cards whose UCM devices
+# share one PCM get one profile per device ("HiFi (Speaker)", "HiFi
+# (Headphones)"): then the highest-priority one PipeWire reports available,
+# else the highest-priority one not reported unavailable.
+_wp_internal_profile_index() {
+    local name idx
+    if [ -x /usr/bin/audio_internal_profile ]; then
+        name=$(/usr/bin/audio_internal_profile 2>/dev/null)
+        [ -n "$name" ] && idx=$(_wp_profile_index "$1" "$name")
+        [ -n "$idx" ] && { echo "$idx"; return; }
+    fi
+    idx=$(_wp_profile_index "$1" "HiFi")
+    [ -n "$idx" ] && { echo "$idx"; return; }
+    pw-cli enum-params "$1" EnumProfile 2>/dev/null | awk '
+        function flush() {
+            if (name ~ /^HiFi \(/ && idx != "" && avail != "no") {
+                if (avail == "yes" && (by == "" || prio > byp)) { by = idx; byp = prio }
+                if (avail != "yes" && (bu == "" || prio > bup)) { bu = idx; bup = prio }
+            }
+            idx = ""; name = ""; prio = 0; avail = ""
+        }
+        /^[[:space:]]*Object:/ { flush() }
+        /Param:Profile:index/ { getline; idx = $2 }
+        /Param:Profile:name/ { getline; sub(/^[^"]*"/, ""); sub(/"[^"]*$/, ""); name = $0 }
+        /Param:Profile:priority/ { getline; prio = $2 + 0 }
+        /Param:Profile:available/ {
+            getline
+            if ($0 ~ /ParamAvailability:no/ || ($1 == "Id" && $2 == "1")) avail = "no"
+            else if ($0 ~ /ParamAvailability:yes/ || ($1 == "Id" && $2 == "2")) avail = "yes"
+            else avail = "unknown"
+        }
+        END { flush(); if (by != "") print by; else if (bu != "") print bu }'
 }
 
 _switch_audio() {
@@ -46,7 +84,7 @@ _switch_audio() {
             done
         fi
     else
-        target=$(_wp_profile_index "$card" "HiFi")
+        target=$(_wp_internal_profile_index "$card")
     fi
     [ -n "$card" ] && [ -n "$target" ] && wpctl set-profile "$card" "$target" 2>/dev/null || true
 }
