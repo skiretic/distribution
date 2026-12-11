@@ -45,8 +45,14 @@ fi
 shasum1=$(sha1sum /usr/config/DaedalusX64/daedalus | awk '{print $1}')
 shasum2=$(sha1sum /storage/.config/DaedalusX64/daedalus | awk '{print $1}')
 
-if [ "$shasum1" <> "$shasum2" ]; then
+if [ "$shasum1" != "$shasum2" ]; then
   cp -r "/usr/config/DaedalusX64/daedalus" "/storage/.config/DaedalusX64/daedalus"
+fi
+
+# Panfrost offers desktop GL 3.1; the GL renderer refuses to start below 3.2
+# ("System_Init failed"). It runs correctly with the version raised.
+if [ -d /sys/module/panfrost ]; then
+  export MESA_GL_VERSION_OVERRIDE=3.3COMPAT MESA_GLSL_VERSION_OVERRIDE=330
 fi
 
 cd /storage/.config/DaedalusX64/
