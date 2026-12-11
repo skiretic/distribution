@@ -1,0 +1,12 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+# MT6893 (Retroid Pocket 4 Pro): name of the PipeWire card profile for the
+# internal outputs, for output_monitor when an external display goes away.
+# Card rp4pro has one UCM verb with two devices on the same PCM, so PipeWire
+# makes one profile per device.  The ACCDET jack kcontrol decides.
+JACK=$(amixer -c rp4pro cget name='Headphones Jack' 2>/dev/null | sed -n 's/^ *: values=//p' | tail -1)
+if [ "${JACK}" = "on" ]; then
+  echo "HiFi (Headphones)"
+else
+  echo "HiFi (Speaker)"
+fi

@@ -35,3 +35,16 @@ else
   set_ctl 'Headset Volume' 11,11
   set_ctl 'Speakers Switch' on
 fi
+
+# WirePlumber keeps the last profile set with wpctl in
+# /storage/.local/state/wireplumber/default-profile.  output_monitor of image 43
+# and older selected "HiFi (Headphones)" after an external display went away,
+# which then stayed with nothing in the jack: the speakers were silent (RP4-50).
+# Drop that entry while the jack is empty, so WirePlumber picks the profile
+# itself (the speakers).
+WPSTATE=/storage/.local/state/wireplumber/default-profile
+if [ "${JACK}" != "on" ] && [ -f "${WPSTATE}" ] &&
+   grep -q '^alsa_card\.[^=]*= *"\{0,1\}HiFi (Headphones)"\{0,1\} *$' "${WPSTATE}"; then
+  sed -i '/^alsa_card\.[^=]*= *"\{0,1\}HiFi (Headphones)"\{0,1\} *$/d' "${WPSTATE}"
+  echo "051-rp4pro-audio: dropped the saved HiFi (Headphones) profile (jack empty)" >/dev/kmsg 2>/dev/null
+fi
