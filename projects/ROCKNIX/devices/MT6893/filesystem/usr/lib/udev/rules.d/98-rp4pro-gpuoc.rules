@@ -1,4 +1,0 @@
-# Retroid Pocket 4 Pro GPU overclock: apply the setting once panfrost has
-# bound (the devfreq node and the OC attributes are created in its probe,
-# before the bind uevent), through rp4pro-gpuoc.service (no work in udev).
-ACTION=="bind", SUBSYSTEM=="platform", DRIVER=="panfrost", RUN+="/usr/bin/systemctl --no-block start rp4pro-gpuoc.service"
