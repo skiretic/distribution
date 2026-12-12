@@ -1,0 +1,214 @@
+From: skiretic <110794507+skiretic@users.noreply.github.com>
+Subject: [PATCH] INSTALL TO INTERNAL STORAGE driven by a device hook
+
+System settings gets an INTERNAL STORAGE group when the device provides
+/usr/bin/install-internal-hook.  The hook owns all checks and writes; ES
+only shows its output:
+
+  where                  sd | internal | unknown (what the system runs from)
+  check                  read-only checks; OK/WARN/FAIL lines, exit 0 = ready
+  install --erase-android-userdata [--copy-storage]
+                         progress lines, last line "RESULT: ..."
+  format-card --erase-sd-card
+
+Running from the SD card: INSTALL TO INTERNAL STORAGE = check (FAIL lines
+shown, nothing changed), warning with the hook's WARN lines, copy-settings
+question, a last confirmation, the install with live progress, REBOOT NOW.
+Running from internal storage: FORMAT SD CARD AS ROM CARD with two
+confirmations.  No device names in ES.
+---
+--- a/es-app/src/ApiSystem.cpp
++++ b/es-app/src/ApiSystem.cpp
+@@ -2097,6 +2097,13 @@
+ 	return vec;
+ }
+ 
++const std::string ApiSystem::INTERNAL_INSTALL_HOOK = "/usr/bin/install-internal-hook";
++
++bool ApiSystem::hasInternalInstall()
++{
++	return Utils::FileSystem::exists(INTERNAL_INSTALL_HOOK);
++}
++
+ std::pair<std::string, int> ApiSystem::executeScriptLegacy(const std::string& command, const std::function<void(const std::string)>& func)
+ {
+ 	std::cout << "ApiSystem::executeScriptLegacy -> " << command << std::endl;
+--- a/es-app/src/ApiSystem.h
++++ b/es-app/src/ApiSystem.h
+@@ -433,6 +433,11 @@
+ 	static std::pair<std::string, int> executeScriptLegacy(const std::string& command, const std::function<void(const std::string)>& func);
+ 	static std::vector<std::string> executeScriptLegacy(const std::string& command);
+ 
++	// Install to internal storage: a device hook (commands: where, check,
++	// install --erase-android-userdata [--copy-storage], format-card --erase-sd-card)
++	static const std::string INTERNAL_INSTALL_HOOK;
++	static bool hasInternalInstall();
++
+ protected:
+ 	ApiSystem();
+ 
+--- a/es-app/src/guis/GuiMenu.cpp
++++ b/es-app/src/guis/GuiMenu.cpp
+@@ -591,6 +591,126 @@
+ 	mWindow->pushGui(s);
+ }
+ 
++// Runs the internal-install hook; returns its last output line, rc = exit code.
++static std::string internalInstallRun(const std::string& args, int& rc, std::vector<std::string>* lines,
++	const std::function<void(const std::string)>& progress = nullptr)
++{
++	std::string last;
++	auto ret = ApiSystem::executeScriptLegacy(ApiSystem::INTERNAL_INSTALL_HOOK + " " + args + " 2>&1", [&last, lines, progress](const std::string line)
++	{
++		last = line;
++		if (lines != nullptr)
++			lines->push_back(line);
++		if (progress != nullptr)
++			progress(line);
++	});
++	rc = ret.second;
++	if (Utils::String::startsWith(last, "RESULT: "))
++		last = last.substr(8);
++	return last;
++}
++
++static void internalInstallStart(Window* window, bool copyStorage)
++{
++	window->pushGui(new GuiLoading<std::pair<int, std::string>>(window, _("INSTALLING TO INTERNAL STORAGE"),
++		[copyStorage](IGuiLoadingHandler* gui)
++		{
++			int rc = 1;
++			std::string msg = internalInstallRun(std::string("install --erase-android-userdata") + (copyStorage ? " --copy-storage" : ""),
++				rc, nullptr, [gui](const std::string line) { gui->setText(line); });
++			return std::pair<int, std::string>(rc, msg);
++		},
++		[window](std::pair<int, std::string> result)
++		{
++			if (result.first == 0)
++				window->pushGui(new GuiMsgBox(window, result.second,
++					_("REBOOT NOW"), [] { Utils::Platform::quitES(Utils::Platform::QuitMode::REBOOT); },
++					_("LATER"), nullptr));
++			else
++				window->pushGui(new GuiMsgBox(window, _("INSTALLATION FAILED") + "\n\n" + result.second));
++		}));
++}
++
++static void internalInstallConfirm(Window* window, bool copyStorage)
++{
++	window->pushGui(new GuiMsgBox(window,
++		_("LAST CONFIRMATION: ERASE ALL ANDROID USER DATA AND INSTALL ROCKNIX TO THE INTERNAL STORAGE NOW? KEEP THE HANDHELD ON POWER AND DO NOT TURN IT OFF UNTIL IT IS DONE."),
++		_("INSTALL"), [window, copyStorage] { internalInstallStart(window, copyStorage); },
++		_("CANCEL"), nullptr, ICON_WARNING));
++}
++
++// INSTALL TO INTERNAL STORAGE: read-only checks by the device hook, its warnings,
++// two confirmations, then the install with live progress.
++void GuiMenu::openInternalInstall()
++{
++	Window* window = mWindow;
++	window->pushGui(new GuiLoading<std::pair<int, std::vector<std::string>>>(window, _("CHECKING THE HANDHELD"),
++		[](IGuiLoadingHandler* gui)
++		{
++			int rc = 1;
++			std::vector<std::string> lines;
++			internalInstallRun("check", rc, &lines);
++			return std::pair<int, std::vector<std::string>>(rc, lines);
++		},
++		[window](std::pair<int, std::vector<std::string>> result)
++		{
++			std::string fails, warns;
++			for (auto& line : result.second)
++			{
++				if (Utils::String::startsWith(line, "FAIL  "))
++					fails += "- " + line.substr(6) + "\n";
++				else if (Utils::String::startsWith(line, "WARN  "))
++					warns += "- " + line.substr(6) + "\n";
++			}
++
++			if (result.first != 0)
++			{
++				window->pushGui(new GuiMsgBox(window, _("CANNOT INSTALL TO INTERNAL STORAGE. NOTHING WAS CHANGED.") + "\n\n" + fails));
++				return;
++			}
++
++			window->pushGui(new GuiMsgBox(window,
++				_("INSTALL ROCKNIX TO THE INTERNAL STORAGE?") + "\n\n" +
++				_("THIS ERASES ALL ANDROID USER DATA ON THE INTERNAL STORAGE: APPS, PHOTOS, ACCOUNTS AND SETTINGS. IT CANNOT BE UNDONE.") + "\n\n" + warns,
++				_("CONTINUE"), [window]
++				{
++					window->pushGui(new GuiMsgBox(window, _("ALSO COPY THIS CARD'S SETTINGS, SAVES AND BIOS FILES TO THE INTERNAL STORAGE? (ROMS STAY ON THE CARD)"),
++						_("YES"), [window] { internalInstallConfirm(window, true); },
++						_("NO"), [window] { internalInstallConfirm(window, false); }));
++				},
++				_("CANCEL"), nullptr, ICON_WARNING));
++		}));
++}
++
++// FORMAT SD CARD AS ROM CARD: only while running from internal storage.
++void GuiMenu::openRomCardFormat()
++{
++	Window* window = mWindow;
++	window->pushGui(new GuiMsgBox(window,
++		_("ERASE THE WHOLE SD CARD AND MAKE IT AN EMPTY ROM CARD (EXFAT, LABEL RP4ROMS)? EVERYTHING ON IT IS LOST: ROMS, SAVES AND THE ROCKNIX SYSTEM ON IT (KEEP ANOTHER ROCKNIX CARD FOR RESCUE)."),
++		_("CONTINUE"), [window]
++		{
++			window->pushGui(new GuiMsgBox(window, _("LAST CONFIRMATION: ERASE THE SD CARD NOW?"),
++				_("ERASE"), [window]
++				{
++					window->pushGui(new GuiLoading<std::pair<int, std::string>>(window, _("FORMATTING THE SD CARD"),
++						[](IGuiLoadingHandler* gui)
++						{
++							int rc = 1;
++							std::string msg = internalInstallRun("format-card --erase-sd-card", rc, nullptr,
++								[gui](const std::string line) { gui->setText(line); });
++							return std::pair<int, std::string>(rc, msg);
++						},
++						[window](std::pair<int, std::string> result)
++						{
++							window->pushGui(new GuiMsgBox(window, result.second));
++						}));
++				},
++				_("CANCEL"), nullptr, ICON_WARNING));
++		},
++		_("CANCEL"), nullptr, ICON_WARNING));
++}
++
+ void GuiMenu::openDmdSettings()
+ {
+ 	auto s = new GuiSettings(mWindow, _("DMD").c_str());
+@@ -3200,6 +3320,24 @@
+ 		});
+ 
+ 		s->addEntry(_("SYSTEM MANAGEMENT AND RESET"), true, [this] { openResetOptions(); });
++	}
++
++	// install to internal storage (device hook): offered while running from the SD card;
++	// once running from internal storage, the SD card can become a ROM card
++	if (ApiSystem::hasInternalInstall())
++	{
++		auto where = ApiSystem::executeScriptLegacy(ApiSystem::INTERNAL_INSTALL_HOOK + " where");
++		std::string running = where.size() ? where.back() : "";
++		if (running == "sd")
++		{
++			s->addGroup(_("INTERNAL STORAGE"));
++			s->addEntry(_("INSTALL TO INTERNAL STORAGE"), true, [this] { openInternalInstall(); });
++		}
++		else if (running == "internal")
++		{
++			s->addGroup(_("INTERNAL STORAGE"));
++			s->addEntry(_("FORMAT SD CARD AS ROM CARD"), true, [this] { openRomCardFormat(); });
++		}
+ 	}
+ 
+ 	auto pthis = this;
+--- a/es-app/src/guis/GuiMenu.h
++++ b/es-app/src/guis/GuiMenu.h
+@@ -58,6 +58,8 @@
+         void openSystemInformations();
+         void openServicesSettings();
+         void openZramSettings();
++        void openInternalInstall();
++        void openRomCardFormat();
+         void openMultiScreensSettings();
+         void openDmdSettings();
+         void openDeveloperSettings();
