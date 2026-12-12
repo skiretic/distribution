@@ -7,6 +7,12 @@
 
 set -euo pipefail
 
+# MT6893 (Retroid Pocket 4 Pro): ROCKNIX goes into Android's userdata partition
+# (the GPT stays as it is; the kernel only allows writes there and to boot_a)
+if [[ "$HW_DEVICE" == "MT6893" && -x /usr/bin/rp4pro-install-internal ]]; then
+  exec /usr/bin/rp4pro-install-internal "$@"
+fi
+
 CAN_FLASH=0
 case "$HW_DEVICE" in
   SM6115|SM8250|SM8550|SM8650|SM8750)
