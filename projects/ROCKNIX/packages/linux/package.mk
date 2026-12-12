@@ -47,7 +47,7 @@ case ${DEVICE} in
     ;;
   MT6893)
     # Retroid Pocket 4 Pro.  The kernel is the local rp4pro tree (MT6891-Mainline
-    # based 7.3.4), branch rp4pro-rocknix46 = d11ab88259: rp4pro-next 303ec6da0
+    # based 7.3.4), branch rp4pro-rocknix47sd = c752c38c30: rp4pro-next 303ec6da0
     # (Batocera image 48's kernel; it carries the UFS RO lock with the boot_a write
     # window that the initramfs uses to install the boot_a image of an update, see
     # device.init) + system suspend at spm_lvl 3 with the RO lock
@@ -72,19 +72,27 @@ case ${DEVICE} in
     # rp4pro-dpaudio-fmt b28062280 359c59d8e + d11ab88259): on MT6893 the HDMI
     # memif plays S32_LE as 24-bit MSB aligned (not the 32-bit mode, which gave
     # static), and Playback_HDMI offers S16_LE|S24_LE|S32_LE (dp_formats 0x444).
+    # Image 47 adds the display's vblank CPU wake-latency request (RP4-52,
+    # cherry-picks -x of Yuki-init's 717e06db7 + our c2163f325 f2098d7dc):
+    # mediatek_drm.rp4_vblank_qos_us (default 0 = off) and rp4_vblank_qos_crtcs.
+    # Image 47 is back on the SD card (ROCKNIX on the internal UFS was dropped):
+    # the UFS drivers are modules again, blacklisted on the command line, and
+    # only the update path binds them to write boot_a, as in images 39-43;
+    # CONFIG_SCSI_UFS_RP4PRO_USERDATA_WINDOW is off, so the RO lock has the one
+    # boot_a window (the two-window code of 2245935f41 stays in the source).
     # The board DT is linked into the Image (CONFIG_MT6893_EMBEDDED_DTB_*) and
     # replaces LK's tree in setup_arch(), so the boot_a dtb section stays stock.
     # It comes from a local tarball made with git archive (.git excluded):
-    #   git -C /Volumes/rp4build/mt6891-linux archive --format=tar --prefix=linux/ d11ab88259 \
-    #     | gzip -n -9 > /Volumes/rp4build/rocknix46-work/linux-mt6893-rocknix46.tar.gz
-    #   sha256 648c4c277b499a122174ac67f2380c4d445d176bd81dec90438905c517ee6f84
+    #   git -C /Volumes/rp4build/mt6891-linux archive --format=tar --prefix=linux/ c752c38c30 \
+    #     | gzip -n -9 > /Volumes/rp4build/rocknix47-work/linux-mt6893-rocknix47.tar.gz
+    #   sha256 8de3ca602c34302c3c5836d2674f37c59726a3b1217cb77af24546b4f3e8e0c0
     # MT6893_KERNEL_TARBALL overrides the path; MT6893_KERNEL_VERSION names the
-    # build dir (use the commit, e.g. "rp4pro-rocknix46-d11ab88259").
+    # build dir (use the commit, e.g. "rp4pro-rocknix47-c752c38c30").
     # ROCKNIX's generic mainline/7.3 patches are not applied: they are not needed
     # here and two of them do not apply to this tree;
     # devices/MT6893/patches/linux/*.patch still apply.
-    PKG_VERSION="${MT6893_KERNEL_VERSION:-rp4pro-rocknix46-d11ab88259}"
-    PKG_URL="file://${MT6893_KERNEL_TARBALL:-/Volumes/rp4build/rocknix46-work/linux-mt6893-rocknix46.tar.gz}"
+    PKG_VERSION="${MT6893_KERNEL_VERSION:-rp4pro-rocknix47-c752c38c30}"
+    PKG_URL="file://${MT6893_KERNEL_TARBALL:-/Volumes/rp4build/rocknix47-work/linux-mt6893-rocknix47.tar.gz}"
     PKG_SHA256=""
     PKG_PATCH_DIRS="${DEVICE}"
     # perf from this tree is untested with the ROCKNIX toolchain
