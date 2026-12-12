@@ -10,15 +10,10 @@
 #   nvdata (ext4) /APCFG/APRDEB: the Wi-Fi NVRAM (MAC address, calibration)
 #            and the Bluetooth address
 # The internal storage is only read, never written: the kernel's UFS write
-# guard must be locked on, both file systems are mounted ro,noload, and the
-# partitions read are set read-only.  With the UFS drivers built into the
-# kernel (image 44 on) the host is bound from boot and stays bound: no
-# modprobe/rmmod, and only nvdata and super are set read-only here (the
-# initramfs already set every UFS device read-only except userdata, which may
-# hold /flash and /storage).  With modular UFS drivers (older kernels) the
-# host is loaded here, every UFS block device is set read-only, and it is
-# unbound again before udev starts.  New files are also linked into
-# /run/kernel-overlays/firmware, so this boot finds them.
+# guard must be locked on, every UFS block device is set read-only, both file
+# systems are mounted ro,noload, and the UFS host is unbound again before udev
+# starts (system suspend is refused while it is bound). New files are also
+# linked into /run/kernel-overlays/firmware, so this boot finds them.
 #
 # Usage: rp4pro-firmware-import [--dry-run]
 #   --dry-run  always read both partitions (even if the firmware is complete)
@@ -100,7 +95,6 @@ cleanup() {
 	else
 		rm -rf "${WORK}"
 	fi
-	[ ${UFS_BUILTIN} = 1 ] && return
 	for m in ${UFS_MODULES}; do
 		[ -d "/sys/module/${m}" ] || continue
 		rmmod "${m}" || log "cannot unload ${m}: the internal storage stays bound"
@@ -179,10 +173,6 @@ print(tdata * 512, nsec * 512)
 PY
 }
 
-# built in: /sys/module/ufshcd_core exists without initstate
-UFS_BUILTIN=0
-[ -d /sys/module/ufshcd_core ] && [ ! -e /sys/module/ufshcd_core/initstate ] && UFS_BUILTIN=1
-
 todo=$(missing)
 [ -z "${todo}" ] && [ ${DRY_RUN} = 0 ] && exit 0
 
@@ -196,11 +186,9 @@ rm -rf "${WORK}" &&
 	{ log "cannot create ${WORK}"; exit 1; }
 
 # blacklisted on the command line, so only this explicit load binds the host
-if [ ${UFS_BUILTIN} = 0 ]; then
-	for m in ufshcd_core phy_mtk_ufs ufshcd_pltfrm ufs_mediatek; do
-		modprobe "${m}" || { log "cannot load ${m}"; exit 1; }
-	done
-fi
+for m in ufshcd_core phy_mtk_ufs ufshcd_pltfrm ufs_mediatek; do
+	modprobe "${m}" || { log "cannot load ${m}"; exit 1; }
+done
 if [ "$(cat /sys/module/ufshcd_core/parameters/wp_guard)" != "Y" ]; then
 	log "UFS write guard is not on: not touching the internal storage"
 	exit 1
@@ -216,18 +204,11 @@ if [ -z "${nvdata}" ] || [ -z "${super}" ]; then
 	exit 1
 fi
 
-if [ ${UFS_BUILTIN} = 1 ]; then
-	# never the whole LU or userdata: /flash and /storage may live there
-	for d in "${nvdata}" "${super}"; do
-		blockdev --setro "/dev/${d}" || { log "cannot set ${d} read-only"; exit 1; }
-	done
-else
-	for d in /sys/class/block/sd*; do
-		case "$(readlink -f "${d}")" in */${UFS_HOST}/*) ;; *) continue ;; esac
-		blockdev --setro "/dev/$(basename "${d}")" ||
-			{ log "cannot set $(basename "${d}") read-only"; exit 1; }
-	done
-fi
+for d in /sys/class/block/sd*; do
+	case "$(readlink -f "${d}")" in */${UFS_HOST}/*) ;; *) continue ;; esac
+	blockdev --setro "/dev/$(basename "${d}")" ||
+		{ log "cannot set $(basename "${d}") read-only"; exit 1; }
+done
 
 if ! extent=$(vendor_extent "/dev/${super}"); then
 	log "cannot read the vendor_a location from super"
@@ -277,11 +258,9 @@ for m in "${WORK}/vendor" "${WORK}/nvdata"; do
 done
 losetup -d "${LOOP}" || { log "cannot free ${LOOP}"; exit 1; }
 LOOP=
-if [ ${UFS_BUILTIN} = 0 ]; then
-	for m in ${UFS_MODULES}; do
-		rmmod "${m}" || { log "cannot unload ${m}"; exit 1; }
-	done
-fi
+for m in ${UFS_MODULES}; do
+	rmmod "${m}" || { log "cannot unload ${m}"; exit 1; }
+done
 
 if [ ${DRY_RUN} = 1 ]; then
 	echo "read from the internal storage, nothing written; for ${DST}:"

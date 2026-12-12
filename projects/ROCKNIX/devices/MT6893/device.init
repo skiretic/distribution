@@ -16,24 +16,13 @@
 #   return 1: refused or failed.  boot_a holds what it held before (restored
 #             and read back equal if a write had started); /init then keeps
 #             the installed KERNEL/SYSTEM, so the kernel and modules match.
-# The UFS drivers are built into the kernel (image 44 on): the host is bound
-# from boot and stays bound.  The kernel's UFS RO lock lets data writes
-# through only inside TWO fixed windows on LUN 2 (4096-byte LBAs): userdata
-# 1927168..31231991 and boot_a 173312..189695, a write wholly inside one
-# (CONFIG_SCSI_UFS_RP4PRO_USERDATA_WINDOW + _BOOTA_WINDOW).  This script checks
-# both windows, the partition label and its geometry before it writes; boot_a
-# is read-only (device_select_boot's sweep) except for the moment it is
-# written, and nothing but that one partition is written here.
+# The UFS host is bound only here (insmod; the UFS modules are blacklisted on
+# the kernel command line) and unbound before returning.  The kernel's UFS RO
+# lock lets data writes through only inside boot_a (LUN 2, 4096-byte LBAs
+# 173312..189695, CONFIG_SCSI_UFS_RP4PRO_BOOTA_WINDOW); this script checks
+# that window, the partition label and its geometry before it writes, and it
+# writes nothing but that one partition.
 # Log: /storage/rp4pro-update/update.log; previous boot_a: boot_a.prev.img there.
-#
-# Root on the internal UFS (RP4-38).  /init calls device_select_boot right
-# after it parsed the command line (boot=LABEL=ROCKNIX disk=LABEL=STORAGE, the
-# SD card).  It sets every UFS block device read-only except the partition
-# userdata, and if userdata holds the rp4pro layout (an MBR inside userdata,
-# read through a loop device: p1 ext4 RP4FLASH = /flash, p2 ext4 RP4STORAGE =
-# /storage) it switches boot= and disk= to those labels.  An SD card whose
-# boot partition has /rp4pro-sdboot at its root keeps the SD card (rescue).
-# Any failed check leaves the SD labels and the loop detached.
 
 # /init: retry an interrupted update (power loss) once instead of dropping it
 UPDATE_RETRY_ONCE=yes
@@ -42,33 +31,16 @@ RP4_BOOTA_LABEL=boot_a
 RP4_BOOTA_START=1386496      # 512-byte sectors = LBA 173312 x 8
 RP4_BOOTA_SECTORS=131072     # 64 MiB = 16384 LBAs
 RP4_WP_LUN=2
-RP4_WP_FIRST=1927168         # window 1: userdata
-RP4_WP_LAST=31231991
-RP4_WP2_FIRST=173312         # window 2: boot_a
-RP4_WP2_LAST=189695
+RP4_WP_FIRST=173312
+RP4_WP_LAST=189695
 RP4_IMG_MAX=26738688         # 25.5 MiB: LK asserts when kernel + ramdisk > 26 MiB
+RP4_UFS_MODULES="kernel/drivers/ufs/core/ufshcd-core.ko kernel/drivers/ufs/host/ufshcd-pltfrm.ko kernel/drivers/phy/mediatek/phy-mtk-ufs.ko kernel/drivers/ufs/host/ufs-mediatek.ko"
+RP4_UFS_UNLOAD="ufs_mediatek phy_mtk_ufs ufshcd_pltfrm ufshcd_core"
 RP4_DIR=/storage/rp4pro-update
 RP4_LOG=${RP4_DIR}/update.log
 RP4_SYSFS=/sys
 RP4_DEV=/dev
-RP4_KMSG=/dev/kmsg
-
-# root on UFS
-RP4_UFS_HOST=11270000.ufshci
-RP4_UD_LABEL=userdata
-RP4_UD_START=15417344        # 512-byte sectors = LBA 1927168 x 8
-RP4_UD_SECTORS=234438592     # = LBA 1927168..31231991
-RP4_UD_NPARTS=60             # stock GPT: entries 1-60 on the user-data LU
-RP4_P1_START=2048            # nested MBR, 512-byte loop sectors
-RP4_P1_SECTORS=8388608       # 4 GiB  ext4 RP4FLASH
-RP4_P2_START=8390656
-RP4_P2_SECTORS=226047936     # rest   ext4 RP4STORAGE
-RP4_FLASH_LABEL=RP4FLASH
-RP4_STORAGE_LABEL=RP4STORAGE
-RP4_SDBOOT_MARKER=rp4pro-sdboot
-RP4_UD_WAIT=10               # s for userdata to appear
-RP4_SD_WAIT=5                # s for the SD boot partition (marker check)
-RP4_MNT=/rp4pro-probe
+RP4_MODROOTS="/sysroot /update"
 
 rp4_log() {
   echo "rp4pro: $*"
@@ -105,69 +77,53 @@ rp4_drop_caches() {
   echo 3 >/proc/sys/vm/drop_caches 2>/dev/null
 }
 
-rp4_kmsg() {
-  echo "rp4pro: $*"
-  echo "rp4pro: $*" >"${RP4_KMSG}" 2>/dev/null
-  return 0
-}
-
-# physical sysfs path of a /sys/class/block entry (no readlink in this busybox)
-rp4_realpath() {
-  ( cd -P "$1" 2>/dev/null && pwd -P )
-}
-
-# names of the UFS block devices (LUs and partitions)
-rp4_ufs_blocks() {
-  local d
-  for d in ${RP4_SYSFS}/class/block/*; do
-    case "$(rp4_realpath "${d}")" in
-      */${RP4_UFS_HOST}|*/${RP4_UFS_HOST}/*) echo "${d##*/}" ;;
-    esac
+rp4_ufs_unload() {
+  local m
+  sync
+  for m in ${RP4_UFS_UNLOAD}; do
+    if [ -d "${RP4_SYSFS}/module/${m}" ]; then
+      rmmod "${m}" || rp4_log "rmmod ${m} failed"
+    fi
   done
 }
 
-# the kernel has the UFS host built in and its RO lock holds exactly the two
-# windows this script relies on
-rp4_window_ok() {
-  local m=${RP4_SYSFS}/module/ufshcd_core p
-  p=${m}/parameters
-  if [ ! -d "${p}" ]; then
-    rp4_log "no ufshcd_core in this kernel"
+# bind the UFS host with the running kernel's modules (installed SYSTEM, else
+# the new one: on the first update after a USB flash the installed SYSTEM
+# still has the previous kernel's modules), then check the RO lock's window
+rp4_ufs_load() {
+  local rel base= r m n p
+  rel="$(cat /proc/sys/kernel/osrelease)"
+  for r in ${RP4_MODROOTS}; do
+    if [ -f "${r}/usr/lib/kernel-overlays/base/lib/modules/${rel}/kernel/drivers/ufs/host/ufs-mediatek.ko" ]; then
+      base="${r}/usr/lib/kernel-overlays/base/lib/modules/${rel}"
+      break
+    fi
+  done
+  if [ -z "${base}" ]; then
+    rp4_log "no UFS modules for the running kernel ${rel} in the installed or the new SYSTEM"
     return 1
   fi
-  if [ -e "${m}/initstate" ]; then
-    rp4_log "ufshcd_core is a loadable module here, not built in"
-    return 1
-  fi
-  if [ "$(cat ${p}/wp_guard 2>/dev/null)" != "Y" ] ||
-     [ "$(cat ${p}/wp_lun 2>/dev/null)" != "${RP4_WP_LUN}" ] ||
-     [ "$(cat ${p}/wp_first_lba 2>/dev/null)" != "${RP4_WP_FIRST}" ] ||
-     [ "$(cat ${p}/wp_last_lba 2>/dev/null)" != "${RP4_WP_LAST}" ] ||
-     [ "$(cat ${p}/wp2_first_lba 2>/dev/null)" != "${RP4_WP2_FIRST}" ] ||
-     [ "$(cat ${p}/wp2_last_lba 2>/dev/null)" != "${RP4_WP2_LAST}" ]; then
-    rp4_log "this kernel's UFS lock is not the two-window lock (wp_guard=$(cat ${p}/wp_guard 2>/dev/null) wp_lun=$(cat ${p}/wp_lun 2>/dev/null) lba $(cat ${p}/wp_first_lba 2>/dev/null)..$(cat ${p}/wp_last_lba 2>/dev/null) + $(cat ${p}/wp2_first_lba 2>/dev/null)..$(cat ${p}/wp2_last_lba 2>/dev/null), need ${RP4_WP_FIRST}..${RP4_WP_LAST} + ${RP4_WP2_FIRST}..${RP4_WP2_LAST})"
-    return 1
-  fi
-  return 0
-}
-
-# boot_a back to read-only after a write (or a refused one)
-rp4_boota_ro() {
-  sync
-  if [ -n "${RP4_PART}" ] && [ -b "${RP4_PART}" ]; then
-    blockdev --setro "${RP4_PART}" 2>/dev/null || rp4_log "cannot set ${RP4_PART} read-only"
-  fi
-  return 0
-}
-
-# boot_a writable for the write itself; the whole LU must not be read-only
-rp4_boota_rw() {
-  local d=${RP4_PART##*/}
-  blockdev --setrw "${RP4_PART}" 2>/dev/null
-  if [ "$(cat ${RP4_SYSFS}/class/block/${d}/ro 2>/dev/null)" != "0" ]; then
-    rp4_log "${d} stays read-only"
-    return 1
-  fi
+  rp4_log "UFS modules from ${base}"
+  for m in ${RP4_UFS_MODULES}; do
+    n="$(basename "${m}" .ko | tr - _)"
+    [ -d "${RP4_SYSFS}/module/${n}" ] && continue
+    if ! insmod "${base}/${m}"; then
+      rp4_log "insmod ${m} failed"
+      rp4_ufs_unload
+      return 1
+    fi
+    if [ "${n}" = "ufshcd_core" ]; then
+      p="${RP4_SYSFS}/module/ufshcd_core/parameters"
+      if [ "$(cat ${p}/wp_guard 2>/dev/null)" != "Y" ] ||
+         [ "$(cat ${p}/wp_lun 2>/dev/null)" != "${RP4_WP_LUN}" ] ||
+         [ "$(cat ${p}/wp_first_lba 2>/dev/null)" != "${RP4_WP_FIRST}" ] ||
+         [ "$(cat ${p}/wp_last_lba 2>/dev/null)" != "${RP4_WP_LAST}" ]; then
+        rp4_log "this kernel's UFS lock has no boot_a write window (wp_guard=$(cat ${p}/wp_guard 2>/dev/null) wp_lun=$(cat ${p}/wp_lun 2>/dev/null) lba $(cat ${p}/wp_first_lba 2>/dev/null)..$(cat ${p}/wp_last_lba 2>/dev/null))"
+        rp4_ufs_unload
+        return 1
+      fi
+    fi
+  done
   return 0
 }
 
@@ -209,6 +165,10 @@ rp4_find_boota() {
   if [ "$(cat ${found}/start)" != "${RP4_BOOTA_START}" ] ||
      [ "$(cat ${found}/size)" != "${RP4_BOOTA_SECTORS}" ]; then
     rp4_log "${dev} (${RP4_BOOTA_LABEL}) start $(cat ${found}/start) size $(cat ${found}/size), expected ${RP4_BOOTA_START} ${RP4_BOOTA_SECTORS}: not the write window"
+    return 1
+  fi
+  if [ "$(cat ${found}/ro)" != "0" ]; then
+    rp4_log "${dev} is read-only"
     return 1
   fi
   rp4_log "${RP4_BOOTA_LABEL} = ${RP4_PART} (start ${RP4_BOOTA_START}, ${RP4_BOOTA_SECTORS} sectors)"
@@ -285,13 +245,13 @@ device_update_bootimg() {
     return 1
   fi
 
-  # UFS lock as expected, boot_a found
-  RP4_PART=
-  StartProgress spinner "Checking UFS (boot_a)... "
-  if rp4_window_ok && rp4_find_boota; then
+  # UFS up, boot_a found
+  StartProgress spinner "Loading UFS (boot_a)... "
+  if rp4_ufs_load && rp4_find_boota; then
     StopProgress "OK"
   else
     StopProgress "FAILED"
+    rp4_ufs_unload
     rp4_loud "cannot reach boot_a: update refused, nothing written"
     return 1
   fi
@@ -302,6 +262,7 @@ device_update_bootimg() {
   if [ "${cur}" = "${want}" ]; then
     rp4_log "boot_a already holds BOOT_A: not written"
     RP4PRO_BOOT_A=same
+    rp4_ufs_unload
     return 0
   fi
 
@@ -320,6 +281,7 @@ device_update_bootimg() {
     fi
   fi
   if [ -z "${bdir}" ]; then
+    rp4_ufs_unload
     rp4_loud "no room for the boot_a backup (${blen} B) on /storage or /flash: update refused, nothing written"
     return 1
   fi
@@ -343,17 +305,13 @@ device_update_bootimg() {
   fi
   if [ -z "${bsha}" ]; then
     StopProgress "FAILED"
+    rp4_ufs_unload
     rp4_loud "boot_a backup to ${bfile} failed: update refused, nothing written"
     return 1
   fi
   rp4_log "backup ${bfile} (${blen} B) sha256 ${bsha}"
 
   # write, flush, read back
-  if ! rp4_boota_rw; then
-    rp4_boota_ro
-    rp4_loud "cannot make boot_a writable: update refused, nothing written"
-    return 1
-  fi
   rp4_log "writing BOOT_A to ${RP4_PART}"
   StartProgress spinner "Writing boot_a... "
   dd if="${img}" of="${RP4_PART}" bs=1048576 conv=fsync 2>/dev/null
@@ -363,7 +321,7 @@ device_update_bootimg() {
     StopProgress "OK"
     rp4_log "boot_a written and verified (${got})"
     RP4PRO_BOOT_A=written
-    rp4_boota_ro
+    rp4_ufs_unload
     return 0
   fi
   StopProgress "FAILED"
@@ -389,199 +347,6 @@ device_update_bootimg() {
              "Log: ${RP4_LOG}"
     RP4PRO_BOOT_A=damaged
   fi
-  rp4_boota_ro
+  rp4_ufs_unload
   return 1
-}
-
-# ---------------------------------------------------------------------------
-# Root on the internal UFS (RP4-38): called by /init after the command line
-# parse, before check_disks.  Never writes to the UFS: it only sets block
-# devices read-only, attaches a loop device and mounts ro,noload to look.
-
-# the one partition userdata, where this handheld keeps it; sets RP4_UD
-# (its name) and RP4_UD_DISK (the LU holding it)
-rp4_find_userdata() {
-  local i=0 n b found= p
-  RP4_UD=; RP4_UD_DISK=
-  while :; do
-    n=0
-    for b in $(rp4_ufs_blocks); do
-      grep -q "^PARTNAME=${RP4_UD_LABEL}\$" "${RP4_SYSFS}/class/block/${b}/uevent" 2>/dev/null &&
-        { n=$((n + 1)); found=${b}; }
-    done
-    [ ${n} -gt 0 ] && break
-    [ ${i} -ge ${RP4_UD_WAIT} ] && break
-    sleep 1
-    i=$((i + 1))
-  done
-  if [ ${n} -gt 0 ]; then
-    # all LUs probe together; count again 1 s later
-    sleep 1
-    n=0
-    for b in $(rp4_ufs_blocks); do
-      grep -q "^PARTNAME=${RP4_UD_LABEL}\$" "${RP4_SYSFS}/class/block/${b}/uevent" 2>/dev/null &&
-        { n=$((n + 1)); found=${b}; }
-    done
-  fi
-  if [ ${n} -ne 1 ]; then
-    rp4_kmsg "found ${n} UFS partitions labelled ${RP4_UD_LABEL} (need exactly one)"
-    return 1
-  fi
-  b=${RP4_SYSFS}/class/block/${found}
-  if [ "$(cat ${b}/start 2>/dev/null)" != "${RP4_UD_START}" ] ||
-     [ "$(cat ${b}/size 2>/dev/null)" != "${RP4_UD_SECTORS}" ]; then
-    rp4_kmsg "${found} (${RP4_UD_LABEL}) start $(cat ${b}/start 2>/dev/null) size $(cat ${b}/size 2>/dev/null), expected ${RP4_UD_START} ${RP4_UD_SECTORS}"
-    return 1
-  fi
-  p="$(rp4_realpath "${b}")"
-  p=${p%/*}
-  RP4_UD_DISK=${p##*/}
-  n=0
-  for p in ${RP4_SYSFS}/class/block/${RP4_UD_DISK}/${RP4_UD_DISK}*; do
-    [ -f "${p}/partition" ] && n=$((n + 1))
-  done
-  if [ ${n} -ne ${RP4_UD_NPARTS} ]; then
-    rp4_kmsg "${RP4_UD_DISK} has ${n} partitions, expected ${RP4_UD_NPARTS}"
-    return 1
-  fi
-  RP4_UD=${found}
-  return 0
-}
-
-# every UFS block device read-only except $1 (a partition) and, if $1 is set,
-# the LU that holds it (a read-only LU makes all its partitions read-only);
-# the kernel's write guard stays the real enforcement
-rp4_sweep() {
-  local b n=0
-  for b in $(rp4_ufs_blocks); do
-    [ -n "$1" ] && { [ "${b}" = "$1" ] || [ "${b}" = "${RP4_UD_DISK}" ]; } && continue
-    blockdev --setro "${RP4_DEV}/${b}" 2>/dev/null || rp4_kmsg "cannot set ${b} read-only"
-    n=$((n + 1))
-  done
-  rp4_kmsg "${n} UFS block devices set read-only${1:+, ${1} (${RP4_UD_LABEL}) left writable}"
-}
-
-# the SD card's boot partition ($1 = LABEL=...) carries the rescue marker
-rp4_sd_marker() {
-  local i=0 r=1
-  mkdir -p "${RP4_MNT}"
-  while [ ${i} -lt ${RP4_SD_WAIT} ]; do
-    if mount -o ro "$1" "${RP4_MNT}" 2>/dev/null; then
-      [ -e "${RP4_MNT}/${RP4_SDBOOT_MARKER}" ] && r=0
-      umount "${RP4_MNT}" 2>/dev/null
-      break
-    fi
-    sleep 1
-    i=$((i + 1))
-  done
-  rmdir "${RP4_MNT}" 2>/dev/null
-  return ${r}
-}
-
-# ext4 volume label of $1 (s_volume_name, superblock byte 120)
-rp4_ext4_label() {
-  dd if="$1" bs=1 skip=1144 count=16 2>/dev/null | tr -d '\000'
-}
-
-# $1 = partition number, $2 = start, $3 = size, $4 = label: geometry and a
-# read-only test mount; p1 must hold SYSTEM
-rp4_check_loop_part() {
-  local n=${RP4_LOOP##*/}p$1 s=${RP4_SYSFS}/class/block/${RP4_LOOP##*/}p$1 r=0 l
-  if [ "$(cat ${s}/start 2>/dev/null)" != "$2" ] || [ "$(cat ${s}/size 2>/dev/null)" != "$3" ]; then
-    rp4_kmsg "${n} start $(cat ${s}/start 2>/dev/null) size $(cat ${s}/size 2>/dev/null), expected $2 $3"
-    return 1
-  fi
-  l="$(rp4_ext4_label "${RP4_DEV}/${n}")"
-  if [ "${l}" != "$4" ]; then
-    rp4_kmsg "${n} label '${l}', expected $4"
-    return 1
-  fi
-  mkdir -p "${RP4_MNT}"
-  if ! mount -t ext4 -o ro,noload "${RP4_DEV}/${n}" "${RP4_MNT}" 2>/dev/null; then
-    rp4_kmsg "${n} does not mount (ext4, read-only)"
-    rmdir "${RP4_MNT}" 2>/dev/null
-    return 1
-  fi
-  if [ "$1" = 1 ] && [ ! -s "${RP4_MNT}/SYSTEM" ]; then
-    rp4_kmsg "${n} has no SYSTEM"
-    r=1
-  fi
-  umount "${RP4_MNT}" 2>/dev/null
-  rmdir "${RP4_MNT}" 2>/dev/null
-  return ${r}
-}
-
-# the nested MBR in userdata through a loop device (512-byte sectors, never
-# direct I/O or 4 KiB: the table would be read in other units); sets RP4_LOOP
-rp4_attach_layout() {
-  local i=0 n
-  RP4_LOOP="$(losetup -f 2>/dev/null)"
-  if [ -z "${RP4_LOOP}" ] || ! losetup -P "${RP4_LOOP}" "${RP4_DEV}/${RP4_UD}" 2>/dev/null; then
-    rp4_kmsg "cannot attach a loop device to ${RP4_UD}"
-    RP4_LOOP=
-    return 1
-  fi
-  n=${RP4_LOOP##*/}
-  while [ ! -e "${RP4_SYSFS}/class/block/${n}p2" ] && [ ${i} -lt 50 ]; do
-    usleep 100000
-    i=$((i + 1))
-  done
-  if [ ! -e "${RP4_SYSFS}/class/block/${n}p1" ] || [ ! -e "${RP4_SYSFS}/class/block/${n}p2" ] ||
-     [ -e "${RP4_SYSFS}/class/block/${n}p3" ]; then
-    rp4_kmsg "${RP4_UD} holds no rp4pro layout (need exactly ${n}p1 and ${n}p2)"
-    return 1
-  fi
-  i=0
-  while [ ! -b "${RP4_DEV}/${n}p2" ] && [ ${i} -lt 20 ]; do
-    usleep 100000
-    i=$((i + 1))
-  done
-  rp4_check_loop_part 1 ${RP4_P1_START} ${RP4_P1_SECTORS} ${RP4_FLASH_LABEL} &&
-    rp4_check_loop_part 2 ${RP4_P2_START} ${RP4_P2_SECTORS} ${RP4_STORAGE_LABEL}
-}
-
-device_select_boot() {
-  local w new
-
-  if ! rp4_window_ok || ! rp4_find_userdata; then
-    rp4_kmsg "internal storage not as expected: every UFS device read-only, booting from the SD card"
-    RP4_UD_DISK=
-    rp4_sweep ""
-    return 0
-  fi
-  rp4_sweep "${RP4_UD}"
-
-  case "${boot}:${disk}" in
-    LABEL=*:LABEL=*) ;;
-    *) rp4_kmsg "boot=${boot} disk=${disk} are not labels: not looking at ${RP4_UD}"; return 0 ;;
-  esac
-
-  if rp4_sd_marker "${boot}"; then
-    rp4_kmsg "SD card ${boot#LABEL=} has /${RP4_SDBOOT_MARKER}: booting from the SD card"
-    return 0
-  fi
-
-  if ! rp4_attach_layout; then
-    [ -n "${RP4_LOOP}" ] && losetup -d "${RP4_LOOP}" 2>/dev/null
-    RP4_LOOP=
-    rp4_kmsg "no usable system in ${RP4_UD}: booting from the SD card"
-    return 0
-  fi
-
-  new=
-  for w in ${RUN_FSCK_DISKS}; do
-    if [ "${w}" = "${boot}" ]; then
-      w=LABEL=${RP4_FLASH_LABEL}
-    elif [ "${w}" = "${disk}" ]; then
-      w=LABEL=${RP4_STORAGE_LABEL}
-    fi
-    new="${new} ${w}"
-  done
-  RUN_FSCK_DISKS="${new}"
-  boot=LABEL=${RP4_FLASH_LABEL}
-  disk=LABEL=${RP4_STORAGE_LABEL}
-  RP4PRO_ROOT=ufs
-  export RP4PRO_ROOT
-  rp4_kmsg "root on UFS ${RP4_UD_LABEL} (${RP4_LOOP##*/}p1 /flash, ${RP4_LOOP##*/}p2 /storage)"
-  return 0
 }
