@@ -18,12 +18,14 @@
 #             the installed KERNEL/SYSTEM, so the kernel and modules match.
 # The UFS drivers are built into the kernel (image 44 on): the host is bound
 # from boot and stays bound.  The kernel's UFS RO lock lets data writes
-# through only inside TWO fixed windows on LUN 2 (4096-byte LBAs): userdata
-# 1927168..31231991 and boot_a 173312..189695, a write wholly inside one
-# (CONFIG_SCSI_UFS_RP4PRO_USERDATA_WINDOW + _BOOTA_WINDOW).  This script checks
-# both windows, the partition label and its geometry before it writes; boot_a
-# is read-only (device_select_boot's sweep) except for the moment it is
-# written, and nothing but that one partition is written here.
+# through only inside TWO windows on the user-data LU, a write wholly inside
+# one: the GPT partitions userdata and boot_a, which the kernel finds by name
+# in the GPT at boot (no compiled LBAs; ufshcd_core.wp_state says "locked: ...").
+# This script finds the same two partitions by name in sysfs (the block
+# layer's own GPT read) and goes on only when the kernel's six window
+# parameters equal them; boot_a is read-only (device_select_boot's sweep)
+# except for the moment it is written, and nothing but that one partition is
+# written here.
 # Log: /storage/rp4pro-update/update.log; previous boot_a: boot_a.prev.img there.
 #
 # Root on the internal UFS (RP4-38).  /init calls device_select_boot right
@@ -39,13 +41,6 @@
 UPDATE_RETRY_ONCE=yes
 
 RP4_BOOTA_LABEL=boot_a
-RP4_BOOTA_START=1386496      # 512-byte sectors = LBA 173312 x 8
-RP4_BOOTA_SECTORS=131072     # 64 MiB = 16384 LBAs
-RP4_WP_LUN=2
-RP4_WP_FIRST=1927168         # window 1: userdata
-RP4_WP_LAST=31231991
-RP4_WP2_FIRST=173312         # window 2: boot_a
-RP4_WP2_LAST=189695
 RP4_IMG_MAX=26738688         # 25.5 MiB: LK asserts when kernel + ramdisk > 26 MiB
 RP4_DIR=/storage/rp4pro-update
 RP4_LOG=${RP4_DIR}/update.log
@@ -56,13 +51,13 @@ RP4_KMSG=/dev/kmsg
 # root on UFS
 RP4_UFS_HOST=11270000.ufshci
 RP4_UD_LABEL=userdata
-RP4_UD_START=15417344        # 512-byte sectors = LBA 1927168 x 8
-RP4_UD_SECTORS=234438592     # = LBA 1927168..31231991
-RP4_UD_NPARTS=60             # stock GPT: entries 1-60 on the user-data LU
-RP4_P1_START=2048            # nested MBR, 512-byte loop sectors
-RP4_P1_SECTORS=8388608       # 4 GiB  ext4 RP4FLASH
-RP4_P2_START=8390656
-RP4_P2_SECTORS=226047936     # rest   ext4 RP4STORAGE
+# nested MBR inside userdata, 512-byte loop sectors, derived from the size of
+# userdata (rp4_layout): p1 at 1 MiB, 4 GiB, ext4 RP4FLASH; p2 right after it
+# (1 MiB aligned) up to the end of userdata, ext4 RP4STORAGE.  The installer
+# (/usr/bin/rp4pro-install-internal) writes the same numbers.
+RP4_P1_START=2048
+RP4_P1_SECTORS=8388608
+RP4_P2_MIN=8388608           # p2 at least 4 GiB
 RP4_FLASH_LABEL=RP4FLASH
 RP4_STORAGE_LABEL=RP4STORAGE
 RP4_SDBOOT_MARKER=rp4pro-sdboot
@@ -126,10 +121,77 @@ rp4_ufs_blocks() {
   done
 }
 
-# the kernel has the UFS host built in and its RO lock holds exactly the two
-# windows this script relies on
+# LUN of the SCSI disk $1 (sysfs path .../H:C:T:L/block/$1)
+rp4_lun_of() {
+  local p
+  p="$(rp4_realpath "${RP4_SYSFS}/class/block/$1")"
+  p=${p%/block/*}
+  p=${p##*/}
+  case "${p}" in
+    *:*:*:*) echo "${p##*:}" ;;
+    *) echo "-" ;;
+  esac
+}
+
+# block names of the UFS partitions whose GPT name is $1
+rp4_named() {
+  local b
+  for b in $(rp4_ufs_blocks); do
+    grep -q "^PARTNAME=$1\$" "${RP4_SYSFS}/class/block/${b}/uevent" 2>/dev/null && echo "${b}"
+  done
+  return 0
+}
+
+# userdata and boot_a by GPT name on the UFS, each exactly once, on the same
+# LU.  Sets RP4_UD/RP4_BA (block names), RP4_UD_DISK (the LU), RP4_PART
+# (/dev node of boot_a), RP4_UD_SIZE/RP4_BA_SECTORS (512-byte units)
+rp4_find_parts() {
+  local i=0 p l n
+  RP4_UD=; RP4_BA=; RP4_UD_DISK=; RP4_PART=
+  while [ -z "$(rp4_named "${RP4_UD_LABEL}")" ] && [ ${i} -lt ${RP4_UD_WAIT} ]; do
+    sleep 1
+    i=$((i + 1))
+  done
+  # all LUs probe together; count 1 s later
+  [ -n "$(rp4_named "${RP4_UD_LABEL}")" ] && sleep 1
+  for l in "${RP4_UD_LABEL}" "${RP4_BOOTA_LABEL}"; do
+    n=$(rp4_named "${l}" | wc -l | tr -d ' ')
+    if [ "${n}" != 1 ]; then
+      rp4_kmsg "found ${n} UFS partitions labelled ${l} (need exactly one)"
+      rp4_log "found ${n} partitions labelled ${l} (need exactly one)"
+      return 1
+    fi
+  done
+  RP4_UD=$(rp4_named "${RP4_UD_LABEL}")
+  RP4_BA=$(rp4_named "${RP4_BOOTA_LABEL}")
+  p="$(rp4_realpath "${RP4_SYSFS}/class/block/${RP4_UD}")"; p=${p%/*}; RP4_UD_DISK=${p##*/}
+  p="$(rp4_realpath "${RP4_SYSFS}/class/block/${RP4_BA}")"; p=${p%/*}
+  if [ "${p##*/}" != "${RP4_UD_DISK}" ]; then
+    rp4_kmsg "${RP4_UD_LABEL} is on ${RP4_UD_DISK}, ${RP4_BOOTA_LABEL} on ${p##*/}: not one LU"
+    RP4_UD=; RP4_BA=; RP4_UD_DISK=
+    return 1
+  fi
+  RP4_UD_SIZE=$(cat "${RP4_SYSFS}/class/block/${RP4_UD}/size" 2>/dev/null)
+  RP4_BA_SECTORS=$(cat "${RP4_SYSFS}/class/block/${RP4_BA}/size" 2>/dev/null)
+  RP4_PART="${RP4_DEV}/${RP4_BA}"
+  return 0
+}
+
+# "first last" logical blocks of partition $1 on an LU of $2-byte blocks
+# (sysfs start/size are 512-byte units); fails if not block aligned
+rp4_part_lbas() {
+  local s z f=$(($2 / 512))
+  s=$(cat "${RP4_SYSFS}/class/block/$1/start" 2>/dev/null)
+  z=$(cat "${RP4_SYSFS}/class/block/$1/size" 2>/dev/null)
+  [ -n "${s}" ] && [ -n "${z}" ] && [ ${f} -ge 1 ] && [ $((s % f)) -eq 0 ] && [ $((z % f)) -eq 0 ] &&
+    [ ${z} -gt 0 ] || return 1
+  echo "$((s / f)) $(((s + z) / f - 1))"
+}
+
+# the kernel has the UFS host built in and its RO lock holds exactly two
+# windows, userdata and boot_a as rp4_find_parts found them (call it first)
 rp4_window_ok() {
-  local m=${RP4_SYSFS}/module/ufshcd_core p
+  local m=${RP4_SYSFS}/module/ufshcd_core p lbs lun ud ba got want
   p=${m}/parameters
   if [ ! -d "${p}" ]; then
     rp4_log "no ufshcd_core in this kernel"
@@ -139,16 +201,33 @@ rp4_window_ok() {
     rp4_log "ufshcd_core is a loadable module here, not built in"
     return 1
   fi
-  if [ "$(cat ${p}/wp_guard 2>/dev/null)" != "Y" ] ||
-     [ "$(cat ${p}/wp_lun 2>/dev/null)" != "${RP4_WP_LUN}" ] ||
-     [ "$(cat ${p}/wp_first_lba 2>/dev/null)" != "${RP4_WP_FIRST}" ] ||
-     [ "$(cat ${p}/wp_last_lba 2>/dev/null)" != "${RP4_WP_LAST}" ] ||
-     [ "$(cat ${p}/wp2_first_lba 2>/dev/null)" != "${RP4_WP2_FIRST}" ] ||
-     [ "$(cat ${p}/wp2_last_lba 2>/dev/null)" != "${RP4_WP2_LAST}" ]; then
-    rp4_log "this kernel's UFS lock is not the two-window lock (wp_guard=$(cat ${p}/wp_guard 2>/dev/null) wp_lun=$(cat ${p}/wp_lun 2>/dev/null) lba $(cat ${p}/wp_first_lba 2>/dev/null)..$(cat ${p}/wp_last_lba 2>/dev/null) + $(cat ${p}/wp2_first_lba 2>/dev/null)..$(cat ${p}/wp2_last_lba 2>/dev/null), need ${RP4_WP_FIRST}..${RP4_WP_LAST} + ${RP4_WP2_FIRST}..${RP4_WP2_LAST})"
+  lbs=$(cat "${RP4_SYSFS}/class/block/${RP4_UD_DISK}/queue/logical_block_size" 2>/dev/null)
+  lun=$(rp4_lun_of "${RP4_UD_DISK}")
+  if ! ud="$(rp4_part_lbas "${RP4_UD}" "${lbs:-0}")" || ! ba="$(rp4_part_lbas "${RP4_BA}" "${lbs:-0}")"; then
+    rp4_log "${RP4_UD}/${RP4_BA} are not whole ${lbs}-byte blocks"
     return 1
   fi
+  want="Y ${lun} ${ud} ${ba}"
+  got="$(cat ${p}/wp_guard 2>/dev/null) $(cat ${p}/wp_lun 2>/dev/null) $(cat ${p}/wp_first_lba 2>/dev/null) $(cat ${p}/wp_last_lba 2>/dev/null) $(cat ${p}/wp2_first_lba 2>/dev/null) $(cat ${p}/wp2_last_lba 2>/dev/null)"
+  case "$(cat ${p}/wp_state 2>/dev/null)" in
+    locked:*) ;;
+    *) got="${got} (wp_state: $(cat ${p}/wp_state 2>/dev/null))" ;;
+  esac
+  if [ "${got}" != "${want}" ]; then
+    rp4_log "this kernel's UFS lock is not the two-window lock on ${RP4_UD_LABEL} + ${RP4_BOOTA_LABEL} (wp_guard wp_lun lba lba lba lba = ${got}; the GPT names give ${want})"
+    rp4_kmsg "UFS lock is not the two-window lock: kernel ${got}, partitions ${want}"
+    return 1
+  fi
+  rp4_log "two windows by GPT name: LUN ${lun} ${RP4_UD_LABEL} ${ud% *}..${ud#* } (${RP4_UD}), ${RP4_BOOTA_LABEL} ${ba% *}..${ba#* } (${RP4_BA}), ${lbs}-byte blocks"
   return 0
+}
+
+# p1/p2 of the nested MBR for a userdata of $1 512-byte sectors; fails if
+# userdata does not end on 4 KiB or p2 would be under RP4_P2_MIN
+rp4_layout() {
+  RP4_P2_START=$((RP4_P1_START + RP4_P1_SECTORS))
+  RP4_P2_SECTORS=$(($1 - RP4_P2_START))
+  [ $(($1 % 8)) -eq 0 ] && [ ${RP4_P2_SECTORS} -ge ${RP4_P2_MIN} ]
 }
 
 # boot_a back to read-only after a write (or a refused one)
@@ -168,50 +247,6 @@ rp4_boota_rw() {
     rp4_log "${d} stays read-only"
     return 1
   fi
-  return 0
-}
-
-# find the one partition labelled boot_a; sets RP4_PART (/dev node), checks
-# that it is exactly the RO lock's window
-rp4_find_boota() {
-  local i=0 n f found dev
-  while [ ${i} -lt 30 ]; do
-    n=0; found=
-    for f in ${RP4_SYSFS}/class/block/*/uevent; do
-      if grep -q "^PARTNAME=${RP4_BOOTA_LABEL}\$" "${f}" 2>/dev/null; then
-        n=$((n + 1)); found="${f%/uevent}"
-      fi
-    done
-    # all LUs probe together; take the count from a second look 1 s later
-    if [ ${n} -gt 0 ]; then
-      sleep 1
-      n=0; found=
-      for f in ${RP4_SYSFS}/class/block/*/uevent; do
-        if grep -q "^PARTNAME=${RP4_BOOTA_LABEL}\$" "${f}" 2>/dev/null; then
-          n=$((n + 1)); found="${f%/uevent}"
-        fi
-      done
-      break
-    fi
-    sleep 1
-    i=$((i + 1))
-  done
-  if [ ${n} -ne 1 ]; then
-    rp4_log "found ${n} partitions labelled ${RP4_BOOTA_LABEL} (need exactly one)"
-    return 1
-  fi
-  dev="$(grep '^DEVNAME=' "${found}/uevent" | cut -d= -f2)"
-  RP4_PART="${RP4_DEV}/${dev}"
-  if [ ! -b "${RP4_PART}" ]; then
-    rp4_log "${RP4_PART} is not a block device"
-    return 1
-  fi
-  if [ "$(cat ${found}/start)" != "${RP4_BOOTA_START}" ] ||
-     [ "$(cat ${found}/size)" != "${RP4_BOOTA_SECTORS}" ]; then
-    rp4_log "${dev} (${RP4_BOOTA_LABEL}) start $(cat ${found}/start) size $(cat ${found}/size), expected ${RP4_BOOTA_START} ${RP4_BOOTA_SECTORS}: not the write window"
-    return 1
-  fi
-  rp4_log "${RP4_BOOTA_LABEL} = ${RP4_PART} (start ${RP4_BOOTA_START}, ${RP4_BOOTA_SECTORS} sectors)"
   return 0
 }
 
@@ -279,8 +314,7 @@ device_update_bootimg() {
     rp4_loud "BOOT_A is not a header v2 image with 2048-byte pages: update refused, nothing written"
     return 1
   fi
-  if [ $((isz % 2048)) -ne 0 ] || [ "${isz}" -lt 4096 ] ||
-     [ "${isz}" -gt "${RP4_IMG_MAX}" ] || [ "${isz}" -gt $((RP4_BOOTA_SECTORS * 512)) ]; then
+  if [ $((isz % 2048)) -ne 0 ] || [ "${isz}" -lt 4096 ] || [ "${isz}" -gt "${RP4_IMG_MAX}" ]; then
     rp4_loud "BOOT_A size ${isz} not allowed (2048-aligned, <= ${RP4_IMG_MAX}): update refused, nothing written"
     return 1
   fi
@@ -288,8 +322,10 @@ device_update_bootimg() {
   # UFS lock as expected, boot_a found
   RP4_PART=
   StartProgress spinner "Checking UFS (boot_a)... "
-  if rp4_window_ok && rp4_find_boota; then
+  if rp4_find_parts && rp4_window_ok && [ -b "${RP4_PART}" ] &&
+     [ "${isz}" -le $((RP4_BA_SECTORS * 512)) ]; then
     StopProgress "OK"
+    rp4_log "${RP4_BOOTA_LABEL} = ${RP4_PART} (${RP4_BA_SECTORS} sectors)"
   else
     StopProgress "FAILED"
     rp4_loud "cannot reach boot_a: update refused, nothing written"
@@ -307,7 +343,7 @@ device_update_bootimg() {
 
   # back up the range about to be written (rounded up to 1 MiB)
   blen=$(( (isz + 1048575) / 1048576 * 1048576 ))
-  [ ${blen} -gt $((RP4_BOOTA_SECTORS * 512)) ] && blen=$((RP4_BOOTA_SECTORS * 512))
+  [ ${blen} -gt $((RP4_BA_SECTORS * 512)) ] && blen=$((RP4_BA_SECTORS * 512))
   bdir=
   avail="$(df -k /storage 2>/dev/null | awk '/[0-9]%/{print $4}')"
   if [ -n "${avail}" ] && [ $((avail * 1024)) -ge $((blen * 2 + 8388608)) ]; then
@@ -398,56 +434,6 @@ device_update_bootimg() {
 # parse, before check_disks.  Never writes to the UFS: it only sets block
 # devices read-only, attaches a loop device and mounts ro,noload to look.
 
-# the one partition userdata, where this handheld keeps it; sets RP4_UD
-# (its name) and RP4_UD_DISK (the LU holding it)
-rp4_find_userdata() {
-  local i=0 n b found= p
-  RP4_UD=; RP4_UD_DISK=
-  while :; do
-    n=0
-    for b in $(rp4_ufs_blocks); do
-      grep -q "^PARTNAME=${RP4_UD_LABEL}\$" "${RP4_SYSFS}/class/block/${b}/uevent" 2>/dev/null &&
-        { n=$((n + 1)); found=${b}; }
-    done
-    [ ${n} -gt 0 ] && break
-    [ ${i} -ge ${RP4_UD_WAIT} ] && break
-    sleep 1
-    i=$((i + 1))
-  done
-  if [ ${n} -gt 0 ]; then
-    # all LUs probe together; count again 1 s later
-    sleep 1
-    n=0
-    for b in $(rp4_ufs_blocks); do
-      grep -q "^PARTNAME=${RP4_UD_LABEL}\$" "${RP4_SYSFS}/class/block/${b}/uevent" 2>/dev/null &&
-        { n=$((n + 1)); found=${b}; }
-    done
-  fi
-  if [ ${n} -ne 1 ]; then
-    rp4_kmsg "found ${n} UFS partitions labelled ${RP4_UD_LABEL} (need exactly one)"
-    return 1
-  fi
-  b=${RP4_SYSFS}/class/block/${found}
-  if [ "$(cat ${b}/start 2>/dev/null)" != "${RP4_UD_START}" ] ||
-     [ "$(cat ${b}/size 2>/dev/null)" != "${RP4_UD_SECTORS}" ]; then
-    rp4_kmsg "${found} (${RP4_UD_LABEL}) start $(cat ${b}/start 2>/dev/null) size $(cat ${b}/size 2>/dev/null), expected ${RP4_UD_START} ${RP4_UD_SECTORS}"
-    return 1
-  fi
-  p="$(rp4_realpath "${b}")"
-  p=${p%/*}
-  RP4_UD_DISK=${p##*/}
-  n=0
-  for p in ${RP4_SYSFS}/class/block/${RP4_UD_DISK}/${RP4_UD_DISK}*; do
-    [ -f "${p}/partition" ] && n=$((n + 1))
-  done
-  if [ ${n} -ne ${RP4_UD_NPARTS} ]; then
-    rp4_kmsg "${RP4_UD_DISK} has ${n} partitions, expected ${RP4_UD_NPARTS}"
-    return 1
-  fi
-  RP4_UD=${found}
-  return 0
-}
-
 # every UFS block device read-only except $1 (a partition) and, if $1 is set,
 # the LU that holds it (a read-only LU makes all its partitions read-only);
 # the kernel's write guard stays the real enforcement
@@ -536,6 +522,10 @@ rp4_attach_layout() {
     usleep 100000
     i=$((i + 1))
   done
+  if ! rp4_layout "${RP4_UD_SIZE}"; then
+    rp4_kmsg "${RP4_UD} has ${RP4_UD_SIZE} sectors: not 4 KiB aligned or too small for the layout"
+    return 1
+  fi
   rp4_check_loop_part 1 ${RP4_P1_START} ${RP4_P1_SECTORS} ${RP4_FLASH_LABEL} &&
     rp4_check_loop_part 2 ${RP4_P2_START} ${RP4_P2_SECTORS} ${RP4_STORAGE_LABEL}
 }
@@ -543,7 +533,7 @@ rp4_attach_layout() {
 device_select_boot() {
   local w new
 
-  if ! rp4_window_ok || ! rp4_find_userdata; then
+  if ! rp4_find_parts || ! rp4_window_ok; then
     rp4_kmsg "internal storage not as expected: every UFS device read-only, booting from the SD card"
     RP4_UD_DISK=
     rp4_sweep ""
