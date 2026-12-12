@@ -47,7 +47,7 @@ case ${DEVICE} in
     ;;
   MT6893)
     # Retroid Pocket 4 Pro.  The kernel is the local rp4pro tree (MT6891-Mainline
-    # based 7.3.4), branch rp4pro-rocknix44 = f94d3019bd: rp4pro-next 303ec6da0
+    # based 7.3.4), branch rp4pro-rocknix45 = 7a277fb8a1: rp4pro-next 303ec6da0
     # (Batocera image 48's kernel; it carries the UFS RO lock with the boot_a write
     # window that the initramfs uses to install the boot_a image of an update, see
     # device.init) + system suspend at spm_lvl 3 with the RO lock
@@ -65,19 +65,22 @@ case ${DEVICE} in
     # 4-lane pin C on docks, no plane scaling on the DP path; prefer_dp_only stays
     # 0), 2e5611880 (DP hotplug/link/1440p clock), 4b8664c3d (disp PWM pin parked
     # low, backlight off with the panel), 0eec5b220 (i2c7 speaker-amp bus 100 kHz).
+    # Image 45 adds DisplayPort audio (RP4-51, cherry-picks -x of rp4pro-dpaudio
+    # a7b75b3fe..2122cf749): AFE TDM_DPTX back end, DPTX as an hdmi-codec, card
+    # PCM 2 "Playback_HDMI" + "DP Jack", DT mediatek,dptx-codec, rp4_dp audio aids.
     # The board DT is linked into the Image (CONFIG_MT6893_EMBEDDED_DTB_*) and
     # replaces LK's tree in setup_arch(), so the boot_a dtb section stays stock.
     # It comes from a local tarball made with git archive (.git excluded):
-    #   git -C /Volumes/rp4build/mt6891-linux archive --format=tar --prefix=linux/ f94d3019bd \
-    #     | gzip -n -9 > /Volumes/rp4build/rocknix44-work/linux-mt6893-rocknix44.tar.gz
-    #   sha256 4ca8b04c0782052355127f3ff385dc18d84b762c9409d2b3de8bb7a06ab004b0
+    #   git -C /Volumes/rp4build/mt6891-linux archive --format=tar --prefix=linux/ 7a277fb8a1 \
+    #     | gzip -n -9 > /Volumes/rp4build/rocknix45-work/linux-mt6893-rocknix45.tar.gz
+    #   sha256 6212994a21fd158f0c50a8658a9eecfe83503890aee98fdc149bc6280bdc3d33
     # MT6893_KERNEL_TARBALL overrides the path; MT6893_KERNEL_VERSION names the
-    # build dir (use the commit, e.g. "rp4pro-rocknix44-f94d3019bd").
+    # build dir (use the commit, e.g. "rp4pro-rocknix45-7a277fb8a1").
     # ROCKNIX's generic mainline/7.3 patches are not applied: they are not needed
     # here and two of them do not apply to this tree;
     # devices/MT6893/patches/linux/*.patch still apply.
-    PKG_VERSION="${MT6893_KERNEL_VERSION:-rp4pro-rocknix44-f94d3019bd}"
-    PKG_URL="file://${MT6893_KERNEL_TARBALL:-/Volumes/rp4build/rocknix44-work/linux-mt6893-rocknix44.tar.gz}"
+    PKG_VERSION="${MT6893_KERNEL_VERSION:-rp4pro-rocknix45-7a277fb8a1}"
+    PKG_URL="file://${MT6893_KERNEL_TARBALL:-/Volumes/rp4build/rocknix45-work/linux-mt6893-rocknix45.tar.gz}"
     PKG_SHA256=""
     PKG_PATCH_DIRS="${DEVICE}"
     # perf from this tree is untested with the ROCKNIX toolchain
