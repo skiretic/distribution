@@ -1,0 +1,635 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+# rp4pro-install-internal: install ROCKNIX from the SD card it runs from onto
+# the internal UFS of a Retroid Pocket 4 Pro, into the GPT partition userdata
+# (Android's user data, which is ERASED), as a nested MBR read through a loop
+# device: p1 ext4 RP4FLASH (/flash: KERNEL, SYSTEM), p2 ext4 RP4STORAGE
+# (/storage).  The initramfs hook (device.init, device_select_boot) boots it.
+#
+#   rp4pro-install-internal check
+#       preflight, read-only: booted from the SD card, model, userdata and boot_a
+#       by GPT name, the kernel's two write windows equal them, room on the card,
+#       battery or charger, what userdata/boot_a/boot_b hold now.  Exit 0 = ready.
+#   rp4pro-install-internal install --erase-android-userdata [--copy-storage] [--reboot]
+#       check, then: read-only hash of everything outside the windows + boot_a
+#       backup + GPT copy on the card; nested MBR; mkfs; copy KERNEL/SYSTEM (and
+#       /storage without ROMs if asked); boot_a written through its window only if
+#       it differs from the card's boot image; e2fsck -fn; hash check.
+#   rp4pro-install-internal format-card --erase-sd-card
+#       booted from internal storage only: the SD card becomes one exFAT
+#       partition RP4ROMS with a roms/ folder per system (EVERYTHING on it is erased).
+#   rp4pro-install-internal status | where      (where: sd, internal or unknown)
+#   rp4pro-install-internal [ask]       (on a terminal: asks, two typed confirmations)
+#
+# Output: one line per event ("STEP i/n ...", "OK ...", "WARN ...", "FAIL ..."),
+# last line "RESULT: ..." (EmulationStation shows it).  Log + backups on the card:
+# /storage/rp4pro-install/<time>/.  Exit 0 done, 1 refused/failed, 2 usage.
+#
+# Nothing is written outside userdata and boot_a; the kernel's UFS lock refuses
+# any other write anyway.  Written for busybox ash (no sfdisk on the image: the
+# MBR is built here).
+set -u
+
+SYSFS=${RP4I_SYSFS:-/sys}
+DEV=${RP4I_DEV:-/dev}
+UFS_HOST=${RP4I_UFS_HOST:-11270000.ufshci}
+FLASH=${RP4I_FLASH:-/flash}
+STORAGE=${RP4I_STORAGE:-/storage}
+MOUNTS=${RP4I_MOUNTS:-/proc/mounts}    # what the system runs from (/flash, /storage)
+MODEL=${RP4I_MODEL:-/proc/device-tree/model}
+COMPAT=${RP4I_COMPAT:-/proc/device-tree/compatible}
+POWER=${RP4I_POWER:-${SYSFS}/class/power_supply}
+OUTBASE=${RP4I_OUT:-${STORAGE}/rp4pro-install}
+MNT=${RP4I_MNT:-/tmp/rp4pro-install}
+OUTSIDE_HASH=${RP4I_OUTSIDE_HASH:-/usr/bin/rp4pro-outside-hash}
+BOOTIMG=${RP4I_BOOTIMG:-${FLASH}/rp4pro/boot-rocknix.img}
+UNAME_R=${RP4I_UNAME_R:-$(uname -r)}
+
+UD_LABEL=userdata
+BA_LABEL=boot_a
+BB_LABEL=boot_b
+P1_START=2048                # nested MBR, 512-byte loop sectors (= device.init)
+P1_SECTORS=8388608           # 4 GiB
+P2_MIN=8388608               # p2 at least 4 GiB
+MBR_SIG=52503434             # disk signature "44PR" (as written on our unit 12-11)
+IMG_MAX=26738688             # LK: kernel + ramdisk <= 26 MiB
+BATT_MIN=${RP4I_BATT_MIN:-30}
+BATT_MIN_CHG=${RP4I_BATT_MIN_CHG:-15}
+CARD_SPARE=33554432          # bytes on the card beyond the backups
+WAIT=${RP4I_WAIT:-10}
+MKFS_E=${RP4I_MKFS_E:-nodiscard,lazy_itable_init=0,lazy_journal_init=0}
+
+LOG=
+OUT=
+NSTEP=0
+STEPS=12
+
+# ---------------------------------------------------------------- output
+say() {
+  echo "$*"
+  [ -n "${LOG}" ] && echo "[$(date +%H:%M:%S)] $*" >>"${LOG}"
+  return 0
+}
+ok()   { say "OK    $*"; }
+warn() { say "WARN  $*"; }
+info() { say "INFO  $*"; }
+fail() { say "FAIL  $*"; FAILED=1; }
+step() { NSTEP=$((NSTEP + 1)); say "STEP ${NSTEP}/${STEPS} $*"; }
+die()  { say "FAIL  $*"; say "RESULT: FAILED: $*"; cleanup; exit 1; }
+
+sha() { sha256sum | cut -d' ' -f1; }
+
+# ---------------------------------------------------------------- sysfs helpers
+realdir() { ( cd -P "$1" 2>/dev/null && pwd -P ); }
+
+ufs_blocks() {
+  local d
+  for d in "${SYSFS}"/class/block/*; do
+    case "$(realdir "${d}")" in
+      */${UFS_HOST}|*/${UFS_HOST}/*) echo "${d##*/}" ;;
+    esac
+  done
+}
+
+named() {
+  local b
+  for b in $(ufs_blocks); do
+    grep -q "^PARTNAME=$1\$" "${SYSFS}/class/block/${b}/uevent" 2>/dev/null && echo "${b}"
+  done
+  return 0
+}
+
+disk_of() {
+  local p
+  p="$(realdir "${SYSFS}/class/block/$1")"
+  p=${p%/*}
+  echo "${p##*/}"
+}
+
+lun_of() {
+  local p
+  [ -n "${RP4I_LUN:-}" ] && { echo "${RP4I_LUN}"; return 0; }
+  p="$(realdir "${SYSFS}/class/block/$1")"
+  p=${p%/block/*}
+  p=${p##*/}
+  case "${p}" in
+    *:*:*:*) echo "${p##*:}" ;;
+    *) echo "-" ;;
+  esac
+}
+
+sval() { cat "${SYSFS}/class/block/$1/$2" 2>/dev/null; }
+
+# "first last" logical blocks of partition $1 on an LU of $2-byte blocks
+part_lbas() {
+  local s z f=$(($2 / 512))
+  s=$(sval "$1" start); z=$(sval "$1" size)
+  [ -n "${s}" ] && [ -n "${z}" ] && [ ${f} -ge 1 ] && [ $((s % f)) -eq 0 ] && [ $((z % f)) -eq 0 ] &&
+    [ "${z}" -gt 0 ] || return 1
+  echo "$((s / f)) $(((s + z) / f - 1))"
+}
+
+# device a mount point comes from
+mount_src() { awk -v m="$1" '$2 == m { d = $1 } END { print d }' "${MOUNTS}"; }
+
+# ---------------------------------------------------------------- layout (= device.init rp4_layout)
+layout() {
+  P2_START=$((P1_START + P1_SECTORS))
+  P2_SECTORS=$(($1 - P2_START))
+  [ $(($1 % 8)) -eq 0 ] && [ ${P2_SECTORS} -ge ${P2_MIN} ]
+}
+
+# little-endian 32-bit value as printf octal escapes
+le32() {
+  local v=$1 i=0 o=
+  while [ ${i} -lt 4 ]; do
+    o="${o}\\$(printf '%03o' $((v & 255)))"
+    v=$((v >> 8))
+    i=$((i + 1))
+  done
+  printf '%s' "${o}"
+}
+
+# the 512-byte MBR for p1/p2 of $1 (layout() called before): status 0, CHS
+# fe ff ff (LBA only), type 83
+mbr() {
+  local e='\000\376\377\377\203\376\377\377'
+  {
+    dd if=/dev/zero bs=440 count=1 2>/dev/null
+    printf "$(le32 $((0x${MBR_SIG})))"
+    printf '\000\000'
+    printf "${e}$(le32 ${P1_START})$(le32 ${P1_SECTORS})"
+    printf "${e}$(le32 ${P2_START})$(le32 ${P2_SECTORS})"
+    dd if=/dev/zero bs=32 count=1 2>/dev/null
+    printf '\125\252'
+  } >"$2"
+}
+
+# first $2 bytes of $1, sha256
+head_sha() { dd if="$1" bs=4096 count=$(( ($2 + 4095) / 4096 )) 2>/dev/null | head -c "$2" | sha; }
+
+# boot image checks; prints its size
+bootimg_ok() {
+  local isz ksz
+  [ -s "$1" ] || { echo "no boot image $1"; return 1; }
+  isz=$(wc -c <"$1" | tr -d ' ')
+  [ "$(dd if="$1" bs=8 count=1 2>/dev/null)" = "ANDROID!" ] || { echo "$1 has no ANDROID! magic"; return 1; }
+  [ "$(dd if="$1" bs=1 skip=36 count=8 2>/dev/null | od -An -tx1 | tr -d ' \n')" = "0008000002000000" ] ||
+    { echo "$1 is not a header v2 image with 2048-byte pages"; return 1; }
+  [ $((isz % 2048)) -eq 0 ] && [ "${isz}" -le ${IMG_MAX} ] || { echo "$1: size ${isz} not allowed"; return 1; }
+  # kernel section: page 1 on, kernel_size at byte 8, gzipped Image
+  ksz=$(od -An -tu4 -j8 -N4 "$1" | tr -d ' ')
+  dd if="$1" bs=2048 skip=1 count=$(( (ksz + 2047) / 2048 )) 2>/dev/null | head -c "${ksz}" | gzip -dc 2>/dev/null |
+    grep -q -F "Linux version ${UNAME_R} " ||
+    { echo "$1 does not hold the running kernel ${UNAME_R}"; return 1; }
+  echo "${isz}"
+}
+
+# does partition $1 (dev node) hold image $2 of $3 bytes?  same | same-but-id | differs
+img_cmp() {
+  local a b
+  [ "$(head_sha "$1" "$3")" = "$(sha <"$2")" ] && { echo same; return; }
+  # header v2: id = 32 bytes at 576 (sha1 of the parts, 0 when built on the device)
+  a=$( { head -c 576 "$2"; tail -c +609 "$2"; } | sha)
+  b=$( { dd if="$1" bs=4096 count=$(( ($3 + 4095) / 4096 )) 2>/dev/null | head -c "$3" >"${MNT}/.cmp" 2>/dev/null &&
+         head -c 576 "${MNT}/.cmp"; tail -c +609 "${MNT}/.cmp"; } | sha)
+  rm -f "${MNT}/.cmp"
+  [ "${a}" = "${b}" ] && echo same-but-id || echo differs
+}
+
+LOOP=
+cleanup() {
+  local m
+  for m in "${MNT}/p1" "${MNT}/p2" "${MNT}/card"; do
+    grep -q " ${m} " /proc/mounts 2>/dev/null && umount "${m}" 2>/dev/null
+  done
+  [ -n "${LOOP}" ] && losetup -d "${LOOP}" 2>/dev/null
+  LOOP=
+  [ -n "${BA:-}" ] && [ -b "${DEV}/${BA}" ] && blockdev --setro "${DEV}/${BA}" 2>/dev/null
+  return 0
+}
+
+# ---------------------------------------------------------------- preflight
+# sets UD BA BB DISK LBS UD_SIZE BA_SECTORS STATE BOOTB IMG IMG_SIZE BOOTA_STATE
+check() {
+  local src st p lun ud ba want got cap chg f need avail model
+  FAILED=0
+
+  # 1 where we run from
+  src=$(mount_src "${FLASH}"); st=$(mount_src "${STORAGE}")
+  case "${src}" in
+    /dev/mmcblk*) ok "running from the SD card (${FLASH} = ${src}, ${STORAGE} = ${st})" ;;
+    /dev/loop*) fail "running from internal storage already (${FLASH} = ${src}): to reinstall, boot the SD card with /rp4pro-sdboot on it" ;;
+    *) fail "not running from an SD card (${FLASH} = ${src:-nothing})" ;;
+  esac
+  case "${st}" in
+    /dev/mmcblk*) ;;
+    *) fail "${STORAGE} is not on the SD card (${st:-nothing}): nowhere safe for the log and backups" ;;
+  esac
+
+  # 2 model
+  model=$(tr -d '\000' <"${MODEL}" 2>/dev/null)
+  if [ "${model}" = "Retroid Pocket 4 Pro" ] && tr '\000' '\n' <"${COMPAT}" 2>/dev/null | grep -qx 'retroid,rp4pro'; then
+    ok "model ${model}"
+  else
+    fail "this is not a Retroid Pocket 4 Pro (model '${model}')"
+  fi
+
+  # 3 partitions by GPT name
+  p=$(named "${UD_LABEL}" | wc -l | tr -d ' ')
+  [ "${p}" = 1 ] || { fail "found ${p} internal partitions named ${UD_LABEL} (need exactly one)"; return 1; }
+  p=$(named "${BA_LABEL}" | wc -l | tr -d ' ')
+  [ "${p}" = 1 ] || { fail "found ${p} internal partitions named ${BA_LABEL} (need exactly one)"; return 1; }
+  UD=$(named "${UD_LABEL}"); BA=$(named "${BA_LABEL}"); BB=$(named "${BB_LABEL}")
+  DISK=$(disk_of "${UD}")
+  [ "$(disk_of "${BA}")" = "${DISK}" ] || { fail "${UD_LABEL} and ${BA_LABEL} are not on the same LU"; return 1; }
+  LBS=$(sval "${DISK}" queue/logical_block_size)
+  UD_SIZE=$(sval "${UD}" size); BA_SECTORS=$(sval "${BA}" size)
+  ok "${UD_LABEL} = ${UD} ($((UD_SIZE / 2048)) MiB), ${BA_LABEL} = ${BA}, on ${DISK} (${LBS}-byte blocks)"
+
+  # 4 the kernel's windows are exactly these two partitions
+  lun=$(lun_of "${DISK}")
+  if ud=$(part_lbas "${UD}" "${LBS:-0}") && ba=$(part_lbas "${BA}" "${LBS:-0}"); then
+    p=${SYSFS}/module/ufshcd_core/parameters
+    want="Y ${lun} ${ud} ${ba}"
+    got="$(cat ${p}/wp_guard 2>/dev/null) $(cat ${p}/wp_lun 2>/dev/null) $(cat ${p}/wp_first_lba 2>/dev/null) $(cat ${p}/wp_last_lba 2>/dev/null) $(cat ${p}/wp2_first_lba 2>/dev/null) $(cat ${p}/wp2_last_lba 2>/dev/null)"
+    case "$(cat ${p}/wp_state 2>/dev/null)" in locked:*) ;; *) got="${got} [$(cat ${p}/wp_state 2>/dev/null)]" ;; esac
+    if [ "${got}" = "${want}" ]; then
+      ok "kernel write windows = ${UD_LABEL} ${ud% *}..${ud#* } and ${BA_LABEL} ${ba% *}..${ba#* } (LUN ${lun})"
+    else
+      fail "kernel write windows '${got}' are not ${UD_LABEL} + ${BA_LABEL} '${want}': this kernel cannot install"
+    fi
+  else
+    fail "${UD} or ${BA} is not made of whole ${LBS}-byte blocks"
+  fi
+  [ "$(blockdev --getro "${DEV}/${UD}" 2>/dev/null)" = 0 ] || fail "${UD} is read-only (the boot hook did not leave it writable)"
+
+  # 5 layout fits
+  if layout "${UD_SIZE}"; then
+    ok "layout: p1 ${P1_START}+${P1_SECTORS} (4 GiB) RP4FLASH, p2 ${P2_START}+${P2_SECTORS} ($((P2_SECTORS / 2097152)) GiB) RP4STORAGE"
+  else
+    fail "${UD_LABEL} (${UD_SIZE} sectors) is too small or not 4 KiB aligned for the layout"
+  fi
+
+  # 6 nothing uses userdata now
+  if [ -n "$(losetup -j "${DEV}/${UD}" 2>/dev/null)" ] || grep -q "^${DEV}/${UD} " /proc/mounts; then
+    fail "${UD} is in use (loop device or mount): reboot from the SD card first"
+  fi
+
+  # 7 what is there now (read-only)
+  STATE=android
+  if layout "${UD_SIZE}" 2>/dev/null; then
+    mbr "${UD_SIZE}" "${MNT}/.mbr"
+    if [ "$(head_sha "${DEV}/${UD}" 512)" = "$(sha <"${MNT}/.mbr")" ]; then
+      STATE=rocknix
+      warn "internal storage already holds a ROCKNIX install: installing again ERASES its /storage (saves, settings)"
+    fi
+    rm -f "${MNT}/.mbr"
+  fi
+  [ "${STATE}" = android ] && warn "internal storage holds Android user data (or something else): it will be ERASED"
+
+  # 8 the card's boot image, boot_a and boot_b
+  IMG=${BOOTIMG}
+  if IMG_SIZE=$(bootimg_ok "${IMG}"); then
+    ok "card boot image ${IMG} (${IMG_SIZE} bytes, kernel ${UNAME_R})"
+    [ "${IMG_SIZE}" -le $((BA_SECTORS * 512)) ] || fail "card boot image does not fit ${BA_LABEL}"
+    BOOTA_STATE=$(img_cmp "${DEV}/${BA}" "${IMG}" "${IMG_SIZE}")
+    case "${BOOTA_STATE}" in
+      same|same-but-id) ok "${BA_LABEL} already holds this boot image (${BOOTA_STATE}): not written" ;;
+      *) info "${BA_LABEL} holds another image: the installer writes the card's boot image there (backup first)" ;;
+    esac
+    if [ -n "${BB}" ] && [ "$(disk_of "${BB}")" = "${DISK}" ]; then
+      BOOTB=$(img_cmp "${DEV}/${BB}" "${IMG}" "${IMG_SIZE}")
+      case "${BOOTB}" in
+        same|same-but-id) ok "${BB_LABEL} holds ROCKNIX too: a fallback to slot b boots ROCKNIX" ;;
+        *) warn "${BB_LABEL} holds another system (Android). If the handheld ever starts slot b, Android finds its user data gone and ERASES the internal install. Recommended: on a PC, 'fastboot flash boot_b' with the card's boot image (see the guide); this installer never writes ${BB_LABEL}." ;;
+      esac
+    else
+      BOOTB=unknown
+      warn "no ${BB_LABEL} found: cannot tell what slot b would boot"
+    fi
+  else
+    fail "${IMG_SIZE}"
+    IMG_SIZE=
+  fi
+
+  # 9 room on the card for the backups (boot_a; boot_b too while it is not ROCKNIX:
+  # the stock boot image, the way back to Android)
+  need=$((BA_SECTORS * 512 + CARD_SPARE))
+  case "${BOOTB:-unknown}" in
+    differs) need=$((need + $(sval "${BB}" size) * 512)) ;;
+  esac
+  avail=$(df -k "${STORAGE}" 2>/dev/null | awk 'NR > 1 && /%/ { a = $(NF - 2) } END { print a + 0 }')
+  if [ $((avail * 1024)) -ge ${need} ]; then
+    ok "SD card: $((avail / 1024)) MiB free for log and backups (need $((need / 1048576)) MiB)"
+  else
+    fail "SD card has $((avail / 1024)) MiB free, the backups need $((need / 1048576)) MiB"
+  fi
+
+  # 10 power
+  cap=; chg=0
+  for f in "${POWER}"/*; do
+    [ -r "${f}/type" ] || continue
+    case "$(cat "${f}/type")" in
+      Battery) [ -r "${f}/capacity" ] && cap=$(cat "${f}/capacity") ;;
+      *) [ "$(cat "${f}/online" 2>/dev/null)" = 1 ] && chg=1 ;;
+    esac
+  done
+  if [ -z "${cap}" ]; then
+    fail "cannot read the battery level"
+  elif [ "${cap}" -ge ${BATT_MIN} ] || { [ ${chg} = 1 ] && [ "${cap}" -ge ${BATT_MIN_CHG} ]; }; then
+    ok "battery ${cap} %$( [ ${chg} = 1 ] && echo ', charger connected')"
+  else
+    fail "battery ${cap} %: charge to ${BATT_MIN} % (or ${BATT_MIN_CHG} % with the charger connected) first"
+  fi
+
+  return ${FAILED}
+}
+
+# ---------------------------------------------------------------- install
+install_internal() {
+  local copy=$1 t ba_sha before p rc same
+
+  mkdir -p "${MNT}" || { echo "RESULT: FAILED: cannot create ${MNT}"; exit 1; }
+  t=$(date +%Y%m%d-%H%M%S)
+  OUT=${OUTBASE}/${t}
+  mkdir -p "${OUT}" || { echo "RESULT: FAILED: cannot write to ${OUTBASE} on the SD card"; exit 1; }
+  LOG=${OUT}/install.log
+  say "rp4pro-install-internal: install, $(date), kernel ${UNAME_R}, copy storage: ${copy}"
+
+  step "checking the handheld (read-only)"
+  check || die "checks failed, nothing written (log ${LOG})"
+  [ -n "${IMG_SIZE}" ] || die "no usable boot image on the card"
+
+  step "fingerprint of everything outside userdata and boot_a (read-only, takes a minute)"
+  WINDOW_PART=${UD_LABEL} "${OUTSIDE_HASH}" --baseline "${OUT}/outside-before.txt" >>"${LOG}" 2>&1 ||
+    die "outside-hash baseline failed"
+  ok "$(wc -l <"${OUT}/outside-before.txt" | tr -d ' ') areas hashed -> ${OUT}/outside-before.txt"
+
+  step "backups to the SD card: boot_a (and boot_b), GPT copy, partition table"
+  dd if="${DEV}/${BA}" of="${OUT}/boot_a.img" bs=1048576 conv=fsync 2>/dev/null || die "cannot back up ${BA}"
+  ba_sha=$(sha <"${OUT}/boot_a.img")
+  [ "$(sha <"${DEV}/${BA}")" = "${ba_sha}" ] || die "boot_a backup does not read back equal"
+  echo "${ba_sha}  boot_a.img" >"${OUT}/boot_a.img.sha256"
+  if [ "${BOOTB}" = differs ]; then
+    # slot b still holds another system (stock Android): keep its boot image (read-only copy)
+    dd if="${DEV}/${BB}" of="${OUT}/boot_b.img" bs=1048576 conv=fsync 2>/dev/null || die "cannot copy ${BB}"
+    [ "$(sha <"${DEV}/${BB}")" = "$(sha <"${OUT}/boot_b.img")" ] || die "boot_b copy does not read back equal"
+    echo "$(sha <"${OUT}/boot_b.img")  boot_b.img" >>"${OUT}/boot_a.img.sha256"
+    ok "boot_b.img: copy of slot b's boot image (stock Android: the way back, see the guide)"
+  fi
+  # GPT regions: before the first and after the last partition of the LU
+  {
+    for p in "${SYSFS}/class/block/${DISK}/${DISK}"*; do
+      [ -r "${p}/start" ] && echo "$(sed -n 's/^PARTNAME=//p' "${p}/uevent") $(cat "${p}/start") $(cat "${p}/size")"
+    done
+  } | sort -n -k2 >"${OUT}/partitions.txt"
+  p=$(awk 'NR == 1 { print $2 }' "${OUT}/partitions.txt")
+  dd if="${DEV}/${DISK}" of="${OUT}/gpt-primary.bin" bs=512 count="${p}" 2>/dev/null || die "cannot copy the primary GPT"
+  p=$(awk '{ e = $2 + $3 } e > m { m = e } END { print m }' "${OUT}/partitions.txt")
+  dd if="${DEV}/${DISK}" of="${OUT}/gpt-backup.bin" bs=512 skip="${p}" 2>/dev/null || die "cannot copy the backup GPT"
+  ( cd "${OUT}" && sha256sum gpt-primary.bin gpt-backup.bin partitions.txt >gpt.sha256 )
+  sync
+  ok "boot_a.img ($(wc -c <"${OUT}/boot_a.img" | tr -d ' ') B, ${ba_sha}), gpt-primary.bin, gpt-backup.bin, partitions.txt"
+
+  step "partition table inside userdata (Android user data is erased from here on)"
+  mbr "${UD_SIZE}" "${MNT}/.mbr"
+  { cat "${MNT}/.mbr"; dd if=/dev/zero bs=512 count=2047 2>/dev/null; } >"${MNT}/.head"
+  dd if="${MNT}/.head" of="${DEV}/${UD}" bs=1048576 count=1 conv=fsync 2>>"${LOG}" || die "writing the partition table failed"
+  blockdev --flushbufs "${DEV}/${UD}" 2>/dev/null
+  [ "$(head_sha "${DEV}/${UD}" 512)" = "$(sha <"${MNT}/.mbr")" ] || die "partition table does not read back equal"
+  rm -f "${MNT}/.head"
+  ok "MBR $(sha <"${MNT}/.mbr" | cut -c1-16) written, rest of the first MiB zeroed"
+
+  step "attaching userdata (loop device, 512-byte sectors)"
+  LOOP=$(losetup -f) && losetup -P "${LOOP}" "${DEV}/${UD}" || { LOOP=; die "cannot attach a loop device to ${UD}"; }
+  p=0
+  while [ ! -b "${LOOP}p2" ] && [ ${p} -lt $((WAIT * 10)) ]; do usleep 100000 2>/dev/null || sleep 1; p=$((p + 1)); done
+  [ -b "${LOOP}p1" ] && [ -b "${LOOP}p2" ] && [ ! -e "${LOOP}p3" ] || die "${LOOP} shows no p1/p2"
+  [ "$(sval "${LOOP##*/}p1" start) $(sval "${LOOP##*/}p1" size) $(sval "${LOOP##*/}p2" start) $(sval "${LOOP##*/}p2" size)" = \
+    "${P1_START} ${P1_SECTORS} ${P2_START} ${P2_SECTORS}" ] || die "${LOOP} p1/p2 geometry differs from the table just written"
+  ok "${LOOP}p1 ${P1_START}+${P1_SECTORS}, ${LOOP}p2 ${P2_START}+${P2_SECTORS}"
+
+  step "formatting p1 RP4FLASH and p2 RP4STORAGE (ext4)"
+  mkfs.ext4 -F -q -L RP4FLASH -E "${MKFS_E}" "${LOOP}p1" >>"${LOG}" 2>&1 ||
+    die "mkfs.ext4 p1 failed"
+  mkfs.ext4 -F -q -L RP4STORAGE -m 1 -E "${MKFS_E}" "${LOOP}p2" >>"${LOG}" 2>&1 ||
+    die "mkfs.ext4 p2 failed"
+  ok "formatted"
+
+  step "copying KERNEL and SYSTEM to p1"
+  mkdir -p "${MNT}/p1" && mount -t ext4 "${LOOP}p1" "${MNT}/p1" || die "cannot mount p1"
+  for p in KERNEL KERNEL.md5 SYSTEM SYSTEM.md5 dtbs rp4pro; do
+    [ -e "${FLASH}/${p}" ] || continue
+    cp -a "${FLASH}/${p}" "${MNT}/p1/" 2>>"${LOG}" || die "copying ${p} failed"
+  done
+  sync
+  for p in KERNEL SYSTEM; do
+    [ "$(sha <"${FLASH}/${p}")" = "$(sha <"${MNT}/p1/${p}")" ] || die "${p} on p1 differs from the card's"
+  done
+  umount "${MNT}/p1" || die "cannot unmount p1"
+  ok "KERNEL, SYSTEM (sha256 equal), dtbs, rp4pro"
+
+  step "copying /storage (settings, saves, BIOS; not ROMs)"
+  mkdir -p "${MNT}/p2" && mount -t ext4 "${LOOP}p2" "${MNT}/p2" || die "cannot mount p2"
+  if [ "${copy}" = yes ]; then
+    rc=0
+    for p in "${STORAGE}"/* "${STORAGE}"/.[!.]*; do
+      [ -e "${p}" ] || continue
+      case "${p##*/}" in
+        roms|games-internal|games-external|.update|.please_resize_me|rp4pro-install|lost+found) continue ;;
+      esac
+      cp -a "${p}" "${MNT}/p2/" 2>>"${LOG}" || rc=1
+    done
+    sync
+    [ ${rc} = 0 ] || warn "some files in ${STORAGE} could not be copied (see the log)"
+    ok "copied: $(du -sk "${MNT}/p2" | cut -f1) KiB"
+  else
+    ok "not asked: internal /storage starts empty (ROCKNIX sets it up at first boot)"
+  fi
+  umount "${MNT}/p2" || die "cannot unmount p2"
+
+  step "checking both filesystems (e2fsck -fn)"
+  e2fsck -fn "${LOOP}p1" >>"${LOG}" 2>&1 || die "e2fsck p1 reports problems"
+  e2fsck -fn "${LOOP}p2" >>"${LOG}" 2>&1 || die "e2fsck p2 reports problems"
+  ok "p1 and p2 clean"
+  losetup -d "${LOOP}"; LOOP=
+
+  step "boot_a"
+  same=$(img_cmp "${DEV}/${BA}" "${IMG}" "${IMG_SIZE}")
+  if [ "${same}" = differs ]; then
+    blockdev --setrw "${DEV}/${BA}" 2>/dev/null
+    [ "$(blockdev --getro "${DEV}/${BA}" 2>/dev/null)" = 0 ] || die "cannot make ${BA} writable"
+    dd if="${IMG}" of="${DEV}/${BA}" bs=1048576 conv=fsync 2>>"${LOG}"
+    blockdev --flushbufs "${DEV}/${BA}" 2>/dev/null
+    if [ "$(head_sha "${DEV}/${BA}" "${IMG_SIZE}")" = "$(sha <"${IMG}")" ]; then
+      blockdev --setro "${DEV}/${BA}" 2>/dev/null
+      ok "card boot image written to ${BA_LABEL} and read back equal"
+    else
+      dd if="${OUT}/boot_a.img" of="${DEV}/${BA}" bs=1048576 conv=fsync 2>>"${LOG}"
+      blockdev --flushbufs "${DEV}/${BA}" 2>/dev/null
+      blockdev --setro "${DEV}/${BA}" 2>/dev/null
+      if [ "$(sha <"${DEV}/${BA}")" = "${ba_sha}" ]; then
+        die "boot_a read-back mismatch; the previous boot_a was restored. Do not reboot into internal storage."
+      fi
+      die "boot_a read-back mismatch and the restore failed: before powering off, flash ${OUT}/boot_a.img or the card's boot image to boot_a over USB"
+    fi
+  else
+    ok "${BA_LABEL} already holds the card's boot image (${same}): not written"
+  fi
+
+  step "checking that nothing outside userdata and boot_a changed"
+  # boot_a's expected hash: the image followed by the rest of the old partition
+  cp "${OUT}/outside-before.txt" "${OUT}/outside-expected.txt"
+  if [ "${same}" = differs ]; then
+    before=$( { cat "${IMG}"; tail -c +$((IMG_SIZE + 1)) "${OUT}/boot_a.img"; } | sha)
+    sed -i "s/^[0-9a-f]*  ${BA_LABEL}\$/${before}  ${BA_LABEL}/" "${OUT}/outside-expected.txt"
+  fi
+  if WINDOW_PART=${UD_LABEL} "${OUTSIDE_HASH}" --check "${OUT}/outside-expected.txt" >"${OUT}/outside-check.txt" 2>>"${LOG}"; then
+    ok "every area outside the windows is unchanged ($(grep -c '^OK' "${OUT}/outside-check.txt") equal)"
+  else
+    cat "${OUT}/outside-check.txt" >>"${LOG}"
+    die "an area outside userdata/boot_a differs from before: see ${OUT}/outside-check.txt"
+  fi
+
+  [ "${BOOTB}" = same ] || [ "${BOOTB}" = same-but-id ] ||
+    warn "slot b still boots another system: never let the handheld start slot b (see the guide)"
+  say "RESULT: ROCKNIX is installed on internal storage. Reboot to start it; the SD card can stay in (ROMs) or be removed. Log and backups: ${OUT}"
+  sync
+  return 0
+}
+
+# ---------------------------------------------------------------- SD card -> ROM card
+format_card() {
+  local src card cs sz st sys
+  FAILED=0
+  src=$(mount_src "${FLASH}")
+  case "${src}" in
+    /dev/loop*) ;;
+    *) echo "RESULT: FAILED: run this from internal storage (now ${FLASH} = ${src:-nothing})"; return 1 ;;
+  esac
+  card=${RP4I_CARD:-mmcblk0}
+  [ -b "${DEV}/${card}" ] || { echo "RESULT: FAILED: no SD card (${DEV}/${card})"; return 1; }
+  # nothing of the card may be the running system
+  for cs in $(awk '{ print $1 }' /proc/mounts); do
+    case "${cs}" in
+      ${DEV}/${card}*) ;;
+      *) continue ;;
+    esac
+    st=$(awk -v d="${cs}" '$1 == d { print $2 }' /proc/mounts)
+    for sys in ${st}; do
+      case "${sys}" in
+        /storage/games-external|/storage/roms) umount "${sys}" 2>/dev/null ;;
+        *) echo "RESULT: FAILED: ${cs} is mounted on ${sys}: not touching the card"; return 1 ;;
+      esac
+    done
+  done
+  grep -q "^${DEV}/${card}" /proc/mounts && { echo "RESULT: FAILED: the SD card is still mounted"; return 1; }
+  sz=$(cat "${SYSFS}/class/block/${card}/size")
+  P1_SECTORS=$(( (sz - 2048) / 2048 * 2048 ))
+  [ ${P1_SECTORS} -gt 0 ] || { echo "RESULT: FAILED: SD card too small"; return 1; }
+  say "STEP 1/3 partition table: one exFAT partition, ${P1_SECTORS} sectors"
+  {
+    dd if=/dev/zero bs=440 count=1 2>/dev/null
+    printf "$(le32 $((0x${MBR_SIG})))\\000\\000"
+    printf "\\000\\376\\377\\377\\007\\376\\377\\377$(le32 2048)$(le32 ${P1_SECTORS})"
+    dd if=/dev/zero bs=48 count=1 2>/dev/null
+    printf '\125\252'
+    dd if=/dev/zero bs=512 count=2047 2>/dev/null
+  } >"${MNT}/.cardhead"
+  # from a file: dd from a pipe may write a short first block
+  [ "$(wc -c <"${MNT}/.cardhead" | tr -d ' ')" = 1048576 ] &&
+    dd if="${MNT}/.cardhead" of="${DEV}/${card}" bs=1048576 count=1 conv=fsync 2>/dev/null ||
+    { echo "RESULT: FAILED: writing the card's table"; return 1; }
+  rm -f "${MNT}/.cardhead"
+  blockdev --rereadpt "${DEV}/${card}" 2>/dev/null; sleep 2
+  [ -b "${DEV}/${card}p1" ] || { echo "RESULT: FAILED: ${card}p1 did not appear"; return 1; }
+  say "STEP 2/3 exFAT RP4ROMS"
+  mkfs.exfat -L RP4ROMS "${DEV}/${card}p1" >/dev/null 2>&1 || { echo "RESULT: FAILED: mkfs.exfat"; return 1; }
+  say "STEP 3/3 roms folders"
+  mkdir -p "${MNT}/card" && mount "${DEV}/${card}p1" "${MNT}/card" || { echo "RESULT: FAILED: cannot mount the new card"; return 1; }
+  mkdir -p "${MNT}/card/roms"
+  for sys in /storage/roms/*/; do
+    [ -d "${sys}" ] && mkdir -p "${MNT}/card/roms/$(basename "${sys}")"
+  done
+  sync; umount "${MNT}/card"
+  say "RESULT: SD card is now a ROM card (exFAT RP4ROMS, /roms/<system>). Copy ROMs to it on a PC; restart to use it."
+  return 0
+}
+
+status() {
+  local src
+  src=$(mount_src "${FLASH}")
+  case "${src}" in
+    /dev/loop*) echo "running=internal" ;;
+    /dev/mmcblk*) echo "running=sd" ;;
+    *) echo "running=unknown" ;;
+  esac
+  mkdir -p "${MNT}" 2>/dev/null
+  check >/dev/null 2>&1
+  echo "installable=$([ ${FAILED} = 0 ] && echo yes || echo no)"
+  echo "internal=${STATE:-unknown}"
+  echo "slotb=${BOOTB:-unknown}"
+}
+
+ask() {
+  local a
+  printf '%s ' "$1"
+  read -r a
+  [ "${a}" = "$2" ]
+}
+
+interactive() {
+  local copy=no
+  mkdir -p "${MNT}"
+  echo "== ROCKNIX: install to internal storage (Retroid Pocket 4 Pro)"
+  check; echo
+  [ ${FAILED} = 0 ] || { echo "RESULT: cannot install (see FAIL above). Nothing was written."; exit 1; }
+  echo "!!! This ERASES everything in Android's user data on the internal storage"
+  echo "!!! (apps, photos, Android settings). Android itself stays, but will not"
+  echo "!!! start cleanly again until it is factory reset."
+  ask "Type ERASE to continue:" ERASE || { echo "RESULT: cancelled, nothing written."; exit 1; }
+  ask "Copy this card's /storage (settings, saves, BIOS; no ROMs)? [y/N]" y && copy=yes
+  ask "Last chance. Type YES to install now:" YES || { echo "RESULT: cancelled, nothing written."; exit 1; }
+  install_internal ${copy}
+}
+
+# ---------------------------------------------------------------- main
+trap 'cleanup' EXIT
+trap 'say "RESULT: FAILED: interrupted"; cleanup; exit 1' INT TERM
+case "${1:-}" in
+  check)
+    mkdir -p "${MNT}"
+    if check; then echo "RESULT: ready to install"; exit 0; fi
+    echo "RESULT: cannot install (see FAIL above). Nothing was written."; exit 1 ;;
+  install)
+    shift; erase=no; copy=no; reboot=no
+    for a in "$@"; do
+      case "${a}" in
+        --erase-android-userdata) erase=yes ;;
+        --copy-storage) copy=yes ;;
+        --reboot) reboot=yes ;;
+        *) echo "unknown option ${a}"; exit 2 ;;
+      esac
+    done
+    [ ${erase} = yes ] || { echo "RESULT: refused: install erases Android user data; pass --erase-android-userdata"; exit 2; }
+    install_internal ${copy} || exit 1
+    [ ${reboot} = yes ] && { sync; systemctl reboot; }
+    exit 0 ;;
+  format-card)
+    [ "${2:-}" = --erase-sd-card ] || { echo "RESULT: refused: pass --erase-sd-card"; exit 2; }
+    mkdir -p "${MNT}"; format_card; exit $? ;;
+  status) status; exit 0 ;;
+  where)
+    case "$(mount_src "${FLASH}")" in
+      /dev/loop*) echo internal ;;
+      /dev/mmcblk*) echo sd ;;
+      *) echo unknown ;;
+    esac
+    exit 0 ;;
+  ask) interactive; exit $? ;;
+  "")
+    [ -t 0 ] || { sed -n '2,29p' "$0"; exit 2; }
+    interactive; exit $? ;;
+  *) sed -n '2,29p' "$0"; exit 2 ;;
+esac

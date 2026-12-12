@@ -1,0 +1,115 @@
+#!/bin/sh
+# rp4pro-outside-hash (copy of rp4pro tools/ufs-install/outside-hash.sh + DISKGLOB) - READ-ONLY sha256 of everything on the handheld's UFS that lies OUTSIDE the userdata window.
+# Design: research/ufs-install.md s5.2/5.4. Opens block devices for reading only (sha256sum / dd if=); never writes
+# a device. Output lines: "<sha256>  <name>", name = GPT PARTNAME, region:gpt-primary, region:gpt-backup, region:gapN, or a boot LU (sda, sdb).
+#
+#   outside-hash.sh --baseline OUT [--table TABLE]   hash everything outside the window into OUT
+#   outside-hash.sh --check REF [--table TABLE]      hash again, compare with REF (a baseline, or the dumps'
+#                                                    sha256-local.txt: same "<sha>  <name>" format)
+# --table TABLE: output of `gpt-parse.py dumps/fw167/gpt.bin --table`; every partition's sysfs start/size must equal
+#                it (512-byte units), else exit 2 before hashing anything.
+# The dumps hold the GPT regions as dumps/fw167/gpt.bin (LBA 0-32, which overlaps misc), so region lines get a
+# reference only from an on-device baseline.
+# Exit: 0 all equal (VOLATILE names may differ: reported INFO), 1 a difference, 2 layout/usage error.
+# Environment (for the offline test): SYS (default /sys), DEV (default /dev), WINDOW_PART (default userdata),
+#   BOOTLUS (default "sda sdb", each hashed only if its size is BOOTLU_SIZE=8192 sectors), VOLATILE (default
+#   "expdb misc": partitions LK writes, research/ufs-install.md R8/R14).
+#   DISKGLOB (default "sd*": the disks searched for WINDOW_PART; the offline test uses loop*).
+set -u
+SYS=${SYS:-/sys}; DEV=${DEV:-/dev}; WINDOW_PART=${WINDOW_PART:-userdata}
+BOOTLUS=${BOOTLUS:-"sda sdb"}; DISKGLOB=${DISKGLOB:-"sd*"}; BOOTLU_SIZE=${BOOTLU_SIZE:-8192}; VOLATILE=${VOLATILE:-"expdb misc"}
+
+die() { echo "outside-hash: $*" >&2; exit 2; }
+if command -v sha256sum >/dev/null 2>&1; then H="sha256sum"; else H="shasum -a 256"; fi
+hash_stdin() { $H | cut -d' ' -f1; }
+
+MODE=${1:-}; FILE=${2:-}; TABLE=
+[ "$MODE" = --baseline ] || [ "$MODE" = --check ] || die "usage: $0 --baseline OUT | --check REF [--table TABLE]"
+[ -n "$FILE" ] || die "missing file"
+if [ "${3:-}" = --table ]; then TABLE=${4:-}; [ -r "$TABLE" ] || die "table not readable"; fi
+[ "$MODE" = --check ] && { [ -r "$FILE" ] || die "reference not readable: $FILE"; }
+
+partname() { sed -n 's/^PARTNAME=//p' "$1/uevent"; }
+
+# the disk that holds WINDOW_PART
+DISK=; WSTART=; WSIZE=
+for u in "$SYS"/block/$DISKGLOB/*/uevent; do
+	[ -r "$u" ] || continue
+	d=${u%/uevent}
+	if [ "$(partname "$d")" = "$WINDOW_PART" ]; then
+		[ -z "$DISK" ] || die "two partitions named $WINDOW_PART"
+		DISK=$(basename "$(dirname "$d")"); WSTART=$(cat "$d/start"); WSIZE=$(cat "$d/size")
+	fi
+done
+[ -n "$DISK" ] || die "no partition named $WINDOW_PART"
+DSIZE=$(cat "$SYS/block/$DISK/size")
+echo "disk $DISK: $WINDOW_PART start $WSTART size $WSIZE (512 B), disk $DSIZE" >&2
+
+# layout check against the stock GPT
+if [ -n "$TABLE" ]; then
+	bad=0
+	for d in "$SYS/block/$DISK/$DISK"*; do
+		[ -r "$d/uevent" ] || continue
+		n=$(partname "$d"); s=$(cat "$d/start"); z=$(cat "$d/size")
+		exp=$(awk -v n="$n" '$1==n {print $4" "$5}' "$TABLE")
+		if [ "$exp" != "$s $z" ]; then echo "LAYOUT $n: sysfs '$s $z' table '$exp'" >&2; bad=1; fi
+	done
+	tn=$(wc -l < "$TABLE" | tr -d ' ')
+	sn=$(ls -d "$SYS/block/$DISK/$DISK"* 2>/dev/null | wc -l | tr -d ' ')
+	[ "$tn" = "$sn" ] || { echo "LAYOUT: $sn partitions in sysfs, $tn in the table" >&2; bad=1; }
+	[ $bad = 0 ] || die "layout differs from the stock GPT; nothing hashed"
+fi
+[ $((WSTART % 8)) = 0 ] && [ $((WSIZE % 8)) = 0 ] && [ $((DSIZE % 8)) = 0 ] || die "not 4 KiB aligned"
+
+OUT=$(mktemp "${TMPDIR:-/tmp}/outside-hash.XXXXXX") || die "mktemp"
+trap 'rm -f "$OUT" "$OUT.ext"' EXIT
+for d in "$SYS/block/$DISK/$DISK"*; do
+	[ -r "$d/uevent" ] || continue
+	n=$(partname "$d"); [ "$n" = "$WINDOW_PART" ] && continue
+	p=$(basename "$d")
+	echo "$(hash_stdin < "$DEV/$p")  $n" >> "$OUT"
+done
+# LU areas outside every partition: primary GPT (before the first partition), backup GPT (after the last one) and
+# any gap between partitions (the stock GPT has none; gpt-parse.py prints gaps), in 4 KiB blocks
+for d in "$SYS/block/$DISK/$DISK"*; do
+	[ -r "$d/start" ] && echo "$(cat "$d/start") $(cat "$d/size")"
+done | sort -n > "$OUT.ext"
+prev=0; gi=0
+while read -r s z; do
+	if [ "$s" -gt "$prev" ]; then
+		if [ "$prev" = 0 ]; then nm="region:gpt-primary"; else gi=$((gi + 1)); nm="region:gap$gi"; echo "WARN gap at $prev" >&2; fi
+		echo "$(dd if="$DEV/$DISK" bs=4096 skip=$((prev / 8)) count=$(((s - prev) / 8)) 2>/dev/null | hash_stdin)  $nm" >> "$OUT"
+	fi
+	[ $((s + z)) -gt "$prev" ] && prev=$((s + z))
+done < "$OUT.ext"
+rm -f "$OUT.ext"
+if [ "$DSIZE" -gt "$prev" ]; then
+	echo "$(dd if="$DEV/$DISK" bs=4096 skip=$((prev / 8)) count=$(((DSIZE - prev) / 8)) 2>/dev/null | hash_stdin)  region:gpt-backup" >> "$OUT"
+fi
+for b in $BOOTLUS; do
+	if [ -r "$SYS/block/$b/size" ] && [ "$(cat "$SYS/block/$b/size")" = "$BOOTLU_SIZE" ]; then
+		echo "$(hash_stdin < "$DEV/$b")  $b" >> "$OUT"
+	else
+		echo "WARN boot LU $b missing or not $BOOTLU_SIZE sectors; not hashed" >&2
+	fi
+done
+
+if [ "$MODE" = --baseline ]; then
+	cp "$OUT" "$FILE" && echo "baseline: $(wc -l < "$FILE" | tr -d ' ') entries -> $FILE" >&2
+	exit 0
+fi
+
+rc=0
+while read -r sha name; do
+	ref=$(awk -v n="$name" '$2==n {print $1; exit}' "$FILE")
+	if [ -z "$ref" ]; then echo "SKIP  $name (no reference)"
+	elif [ "$ref" = "$sha" ]; then echo "OK    $name"
+	else
+		case " $VOLATILE " in
+			*" $name "*) echo "INFO  $name changed (LK-written, expected)";;
+			*) echo "FAIL  $name ref ${ref%"${ref#????????????}"} now ${sha%"${sha#????????????}"}"; rc=1;;
+		esac
+	fi
+done < "$OUT"
+[ $rc = 0 ] && echo "RESULT: everything outside the window equals the reference" || echo "RESULT: DIFFERENCES (see FAIL)"
+exit $rc
