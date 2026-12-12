@@ -2,6 +2,14 @@
 # Copyright (C) 2026-present ROCKNIX (https://github.com/ROCKNIX)
 
 PKG_NAME="valkyrie"
+# 10be7e57439 = local branch valkyrie-rp4-59c: 15002fc81d4 (below) + 385f59587f3
+# (memory budget query reuses MemAvailable for 100 ms) + RP4-59: on a kernel
+# that answers GET_PARAM 0x52503402, fragment jobs inside one vkQueueSubmit skip
+# the job slot's L2 clean+invalidate (start: all but the first fragment job;
+# end: all jobs but the last one submitted; vertex/tiler chains keep their
+# start flush) and a CACHE_FLUSH job invalidates the shader-core caches in
+# front of each fragment job (1d81feee384, 69935e90588, 10be7e57439).
+# PANVK_DEBUG=flush_every_job turns it off.
 # 15002fc81d4 = local branch valkyrie-rp4-3: 94dd5ae235f (valkyrie-v7-img43:
 # c4d27f8dd55 multiview + vertex-ID guard, merged with 592731792b9 six tiler heaps
 # and no job bound on a kernel that answers GET_PARAM 0x52503401) + the RP4-3 fix:
@@ -13,8 +21,8 @@ PKG_NAME="valkyrie"
 #   git archive --format=tar --prefix=valkyrie-<sha>/ <sha> | gzip -n
 # (made with macOS gzip; PKG_SHA256 is that file's). valkyrie:host must be
 # rebuilt from the same tree.
-PKG_VERSION="15002fc81d4d6bf931aeb4c7d1c3d4ef806d9dd1"
-PKG_SHA256="4629ec93d568a726f901d62814134f21b3eecdb669068752f25f7016c3f60838"
+PKG_VERSION="10be7e57439bd21ba9c8a42fc834b4924af04cfa"
+PKG_SHA256="a909668460f6040a9df52279ac18e092ff24b022811838e7384996ca581b93ca"
 PKG_LICENSE="MIT"
 PKG_SITE="https://github.com/skiretic/valkyrie"
 PKG_URL="${PKG_SITE}/archive/${PKG_VERSION}.tar.gz"
