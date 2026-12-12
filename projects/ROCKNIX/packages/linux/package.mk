@@ -47,7 +47,7 @@ case ${DEVICE} in
     ;;
   MT6893)
     # Retroid Pocket 4 Pro.  The kernel is the local rp4pro tree (MT6891-Mainline
-    # based 7.3.4), branch rp4pro-rocknix49 = f8e50b9333: rp4pro-next 303ec6da0
+    # based 7.3.4), branch rp4pro-rocknix50 = aa0555a6dc: rp4pro-next 303ec6da0
     # (Batocera image 48's kernel; it carries the UFS RO lock with the boot_a write
     # window that the initramfs uses to install the boot_a image of an update, see
     # device.init) + system suspend at spm_lvl 3 with the RO lock
@@ -87,19 +87,24 @@ case ${DEVICE} in
     # a cache clean before L2 power-off and before a reset while a job skipped
     # its end clean; panfrost.skip_cache_flush=0 ignores the bits; a file that
     # uses the bits runs without flush reduction.
+    # Image 50 (rp4pro-rocknix50 aa0555a6dc = rp4pro-rocknix49 f8e50b9333 + two
+    # commits, RP4-63): UHS-I SDR104 on the SD slot (sd-uhs-sdr104 in the board
+    # DT); mtk-sd logs each tuning result and refuses an SDR104 window under 4
+    # taps; the SD core drops SDR104 and starts the card over if SDR104 switch
+    # or tuning fails, so the card still comes up in DDR50.
     # The board DT is linked into the Image (CONFIG_MT6893_EMBEDDED_DTB_*) and
     # replaces LK's tree in setup_arch(), so the boot_a dtb section stays stock.
     # It comes from a local tarball made with git archive (.git excluded):
-    #   git -C /Volumes/rp4build/mt6891-linux archive --format=tar --prefix=linux/ f8e50b9333 \
-    #     | gzip -n -9 > /Volumes/rp4build/rocknix49-work/linux-mt6893-rocknix49.tar.gz
-    #   sha256 3aae14ec3fb77ef59c18d9669d19225ea3f3899d6e6095db7aa643041a9990e8
+    #   git -C /Volumes/rp4build/mt6891-linux archive --format=tar --prefix=linux/ aa0555a6dc \
+    #     | gzip -n -9 > /Volumes/rp4build/rocknix50-work/linux-mt6893-rocknix50.tar.gz
+    #   sha256 c706d93b8ede49ad1307d3f4464858670f72a7dafea97c0ae4eb1e9cbe1329e9
     # MT6893_KERNEL_TARBALL overrides the path; MT6893_KERNEL_VERSION names the
-    # build dir (use the commit, e.g. "rp4pro-rocknix49-f8e50b9333").
+    # build dir (use the commit, e.g. "rp4pro-rocknix50-aa0555a6dc").
     # ROCKNIX's generic mainline/7.3 patches are not applied: they are not needed
     # here and two of them do not apply to this tree;
     # devices/MT6893/patches/linux/*.patch still apply.
-    PKG_VERSION="${MT6893_KERNEL_VERSION:-rp4pro-rocknix49-f8e50b9333}"
-    PKG_URL="file://${MT6893_KERNEL_TARBALL:-/Volumes/rp4build/rocknix49-work/linux-mt6893-rocknix49.tar.gz}"
+    PKG_VERSION="${MT6893_KERNEL_VERSION:-rp4pro-rocknix50-aa0555a6dc}"
+    PKG_URL="file://${MT6893_KERNEL_TARBALL:-/Volumes/rp4build/rocknix50-work/linux-mt6893-rocknix50.tar.gz}"
     PKG_SHA256=""
     PKG_PATCH_DIRS="${DEVICE}"
     # perf from this tree is untested with the ROCKNIX toolchain
