@@ -267,6 +267,14 @@ manifest() { ( cd "$1" && find . \( -type f -o -type l \) -exec stat -c '%s %n' 
 # Prints the number of files that still differ (0 = verified).
 copy_tree() {
   local src=$1 dst=$2 f n=0
+  if [ ! -d "${src}" ] || [ -L "${src}" ]; then
+    # a single file or symlink at the top of /storage
+    if [ -L "${src}" ] || [ ! -e "${dst}" ] || [ "$(stat -c %s "${dst}")" != "$(stat -c %s "${src}")" ]; then
+      rm -f "${dst}"; cp -a "${src}" "${dst}" 2>>"${LOG:-/dev/null}"
+    fi
+    [ -L "${src}" ] || [ "$(stat -c %s "${dst}" 2>/dev/null)" = "$(stat -c %s "${src}")" ] && echo 0 || echo 1
+    return 0
+  fi
   if [ ! -e "${dst}" ]; then
     mkdir -p "${dst%/*}" && cp -a "${src}" "${dst}" 2>>"${LOG:-/dev/null}"
   else
