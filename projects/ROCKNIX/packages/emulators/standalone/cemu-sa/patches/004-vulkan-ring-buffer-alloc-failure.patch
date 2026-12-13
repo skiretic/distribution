@@ -1,0 +1,97 @@
+diff --git a/src/Cafe/HW/Latte/Renderer/Vulkan/VKRMemoryManager.cpp b/src/Cafe/HW/Latte/Renderer/Vulkan/VKRMemoryManager.cpp
+index 54ca20c..7afc0f6 100644
+--- a/src/Cafe/HW/Latte/Renderer/Vulkan/VKRMemoryManager.cpp
++++ b/src/Cafe/HW/Latte/Renderer/Vulkan/VKRMemoryManager.cpp
+@@ -21,7 +21,7 @@ void VKRSynchronizedRingAllocator::addUploadBufferSyncPoint(AllocatorBuffer_t& b
+ 	buffer.queue_syncPoints.emplace(cmdBufferId, offset);
+ }
+ 
+-void VKRSynchronizedRingAllocator::allocateAdditionalUploadBuffer(uint32 sizeRequiredForAlloc)
++bool VKRSynchronizedRingAllocator::allocateAdditionalUploadBuffer(uint32 sizeRequiredForAlloc)
+ {
+ 	// calculate buffer size, should be a multiple of bufferAllocSize that is at least as large as sizeRequiredForAlloc
+ 	uint32 bufferAllocSize = m_minimumBufferAllocSize;
+@@ -31,21 +31,33 @@ void VKRSynchronizedRingAllocator::allocateAdditionalUploadBuffer(uint32 sizeReq
+ 	AllocatorBuffer_t newBuffer{};
+ 	newBuffer.writeIndex = 0;
+ 	newBuffer.basePtr = nullptr;
++	bool created = false;
+ 	if (m_bufferType == VKR_BUFFER_TYPE::STAGING)
+-		m_vkrMemMgr->CreateBuffer(bufferAllocSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT, newBuffer.vk_buffer, newBuffer.vk_mem);
++		created = m_vkrMemMgr->CreateBuffer(bufferAllocSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT, newBuffer.vk_buffer, newBuffer.vk_mem);
+ 	else if (m_bufferType == VKR_BUFFER_TYPE::INDEX)
+-		m_vkrMemMgr->CreateBuffer(bufferAllocSize, VK_BUFFER_USAGE_INDEX_BUFFER_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, newBuffer.vk_buffer, newBuffer.vk_mem);
++		created = m_vkrMemMgr->CreateBuffer(bufferAllocSize, VK_BUFFER_USAGE_INDEX_BUFFER_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, newBuffer.vk_buffer, newBuffer.vk_mem);
+ 	else if (m_bufferType == VKR_BUFFER_TYPE::STRIDE)
+-		m_vkrMemMgr->CreateBuffer(bufferAllocSize, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, newBuffer.vk_buffer, newBuffer.vk_mem);
++		created = m_vkrMemMgr->CreateBuffer(bufferAllocSize, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, newBuffer.vk_buffer, newBuffer.vk_mem);
+ 	else
+ 		cemu_assert_debug(false);
++	if (!created)
++	{
++		cemuLog_log(LogType::Force, "Vulkan: Failed to allocate {}MB ring buffer (type {}, {} buffers in use)", bufferAllocSize / 1024 / 1024, (uint32)m_bufferType, m_buffers.size());
++		return false;
++	}
+ 
+ 	void* bufferPtr = nullptr;
+-	vkMapMemory(m_vkr->GetLogicalDevice(), newBuffer.vk_mem, 0, VK_WHOLE_SIZE, 0, &bufferPtr);
++	if (vkMapMemory(m_vkr->GetLogicalDevice(), newBuffer.vk_mem, 0, VK_WHOLE_SIZE, 0, &bufferPtr) != VK_SUCCESS || !bufferPtr)
++	{
++		cemuLog_log(LogType::Force, "Vulkan: Failed to map {}MB ring buffer (type {})", bufferAllocSize / 1024 / 1024, (uint32)m_bufferType);
++		m_vkrMemMgr->DeleteBuffer(newBuffer.vk_buffer, newBuffer.vk_mem);
++		return false;
++	}
+ 	newBuffer.basePtr = (uint8*)bufferPtr;
+ 	newBuffer.size = bufferAllocSize;
+ 	newBuffer.index = (uint32)m_buffers.size();
+ 	m_buffers.push_back(newBuffer);
++	return true;
+ }
+ 
+ VKRSynchronizedRingAllocator::AllocatorReservation_t VKRSynchronizedRingAllocator::AllocateBufferMemory(uint32 size, uint32 alignment)
+@@ -102,7 +114,23 @@ VKRSynchronizedRingAllocator::AllocatorReservation_t VKRSynchronizedRingAllocato
+ 		return res;
+ 	}
+ 	// allocate new buffer
+-	allocateAdditionalUploadBuffer(size);
++	if (!allocateAdditionalUploadBuffer(size))
++	{
++		// out of device memory: let the GPU finish so the existing buffers can be reused
++		auto* vkr = VulkanRenderer::GetInstance();
++		if (m_bufferType != VKR_BUFFER_TYPE::STAGING || waitingForGPU)
++			throw std::runtime_error("Vulkan: out of device memory for ring buffer");
++		waitingForGPU = true;
++		vkr->WaitCommandBufferFinished(vkr->GetCurrentCommandBufferId());
++		for (auto& itr : m_buffers)
++		{
++			while (!itr.queue_syncPoints.empty() && vkr->HasCommandBufferFinished(itr.queue_syncPoints.front().commandBufferId))
++				itr.queue_syncPoints.pop();
++		}
++		auto res = AllocateBufferMemory(size, alignment);
++		waitingForGPU = false;
++		return res;
++	}
+ 	return AllocateBufferMemory(size, alignment);
+ }
+ 
+diff --git a/src/Cafe/HW/Latte/Renderer/Vulkan/VKRMemoryManager.h b/src/Cafe/HW/Latte/Renderer/Vulkan/VKRMemoryManager.h
+index b81b65e..e3c6bb9 100644
+--- a/src/Cafe/HW/Latte/Renderer/Vulkan/VKRMemoryManager.h
++++ b/src/Cafe/HW/Latte/Renderer/Vulkan/VKRMemoryManager.h
+@@ -191,7 +191,7 @@ public:
+ 	void GetStats(uint32& numBuffers, size_t& totalBufferSize, size_t& freeBufferSize) const;
+ 
+ private:
+-	void allocateAdditionalUploadBuffer(uint32 sizeRequiredForAlloc);
++	bool allocateAdditionalUploadBuffer(uint32 sizeRequiredForAlloc);
+ 	void addUploadBufferSyncPoint(AllocatorBuffer_t& buffer, uint32 offset);
+ 
+ 	const class VulkanRenderer* m_vkr;
+@@ -200,6 +200,7 @@ private:
+ 	const uint32 m_minimumBufferAllocSize;
+ 
+ 	std::vector<AllocatorBuffer_t> m_buffers;
++	bool waitingForGPU{ false };
+ 
+ };
+ 

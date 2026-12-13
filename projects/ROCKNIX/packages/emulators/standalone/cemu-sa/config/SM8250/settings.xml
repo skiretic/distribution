@@ -53,7 +53,7 @@
     <GraphicPack/>
     <Graphic>
         <api>1</api>
-        <device>00000000040000000000000000000000</device>
+        <device>00000000000000000000000000000000</device>
         <VSync>1</VSync>
         <GX2DrawdoneSync>true</GX2DrawdoneSync>
         <UpscaleFilter>1</UpscaleFilter>
