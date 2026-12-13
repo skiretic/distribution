@@ -9,9 +9,12 @@
 # BOOT_A image in the update tar, BEFORE KERNEL/SYSTEM, and only by a kernel
 # whose UFS lock has the boot_a window (rocknix37d and later).  It exports
 # RP4PRO_BOOT_A = written | same | absent.  This script never writes boot_a: it
-# refreshes the device trees, rebuilds rp4pro/boot-rocknix.img (as before;
-# built here without sha1sum its header id is zero, so for a USB flash use the
-# build's -boot_a.img = the tar's BOOT_A) and logs.  Under an older
+# refreshes the device trees, stores the update's BOOT_A (still in
+# /storage/.update while this runs; md5 checked again here) as
+# rp4pro/boot-rocknix.img, so that file is byte-identical to the build's
+# -boot_a.img and to what boot_a holds (the internal installer writes it to
+# boot_a).  Only an update without BOOT_A (same kernel) rebuilds the file here
+# (built without sha1sum, its header id is zero).  Under an older
 # initramfs (RP4PRO_BOOT_A unset: e.g. ROCKNIX 36b applying this update) boot_a
 # was NOT written: it says so loudly; flash boot_a over USB before the next
 # boot, or the old kernel boots this SYSTEM without its modules.
@@ -22,6 +25,22 @@
 RP=$BOOT_ROOT/rp4pro
 LOG=$RP/update.log
 BOOTIMG=$SYSTEM_ROOT/usr/share/bootloader/rp4pro-bootimg.sh
+UPD=${RP4PRO_UPDATE_ROOT:-/storage/.update}
+
+# The update's BOOT_A, where the initramfs left it: tar via avfs
+# (.tmp/avfs/<tar>#/<name>/target), tar extracted (.tmp/<name>/target) or
+# loose files in .update.  Exactly one, and its BOOT_A.md5 must match.
+update_boot_a() {
+  local f found= n=0
+  for f in $UPD/.tmp/avfs/*/target/BOOT_A $UPD/.tmp/*/target/BOOT_A $UPD/BOOT_A; do
+    [ -f "$f" ] || continue
+    n=$((n + 1)); found=$f
+  done
+  [ $n = 1 ] || return 1
+  [ -f "$found.md5" ] || return 1
+  [ "$(cut -c1-32 "$found.md5")" = "$(md5sum <"$found" | cut -c1-32)" ] || return 1
+  echo "$found"
+}
 
 mount -o remount,rw $BOOT_ROOT
 mkdir -p $RP
@@ -33,15 +52,39 @@ if [ -d $SYSTEM_ROOT/usr/share/bootloader/dtbs ]; then
   cp -f $SYSTEM_ROOT/usr/share/bootloader/dtbs/* $BOOT_ROOT/dtbs
 fi
 
-if [ ! -f $RP/stock-dtb ]; then
+NEWIMG=$(update_boot_a)
+if [ -n "$NEWIMG" ]; then
+  [ -f $RP/boot-rocknix.img ] && mv -f $RP/boot-rocknix.img $RP/boot-rocknix.prev.img
+  if cp $NEWIMG $RP/boot-rocknix.img.tmp && mv -f $RP/boot-rocknix.img.tmp $RP/boot-rocknix.img &&
+     [ "$(md5sum <$RP/boot-rocknix.img | cut -c1-32)" = "$(cut -c1-32 $NEWIMG.md5)" ]; then
+    BUILT=stored
+    echo "rp4pro: stored the update's BOOT_A as $RP/boot-rocknix.img" | tee -a $LOG
+  else
+    rm -f $RP/boot-rocknix.img.tmp
+    BUILT=failed
+    echo "rp4pro: storing the update's BOOT_A failed" | tee -a $LOG
+    [ -f $RP/boot-rocknix.prev.img ] && mv -f $RP/boot-rocknix.prev.img $RP/boot-rocknix.img
+  fi
+elif [ ! -f $RP/stock-dtb ]; then
+  BUILT=no
   echo "rp4pro: no $RP/stock-dtb, boot_a image not rebuilt" | tee -a $LOG
 elif [ ! -f $BOOTIMG ]; then
+  BUILT=no
   echo "rp4pro: no $BOOTIMG, boot_a image not rebuilt" | tee -a $LOG
 else
   [ -f $RP/boot-rocknix.img ] && mv -f $RP/boot-rocknix.img $RP/boot-rocknix.prev.img
   if sh $BOOTIMG $BOOT_ROOT/KERNEL $RP/stock-dtb $RP/boot-rocknix.img >> $LOG 2>&1; then
+    BUILT=built
+    echo "rp4pro: built $RP/boot-rocknix.img (no BOOT_A in this update)" | tee -a $LOG
+  else
+    BUILT=failed
+    echo "rp4pro: rp4pro-bootimg.sh failed, see $LOG" | tee -a $LOG
+    [ -f $RP/boot-rocknix.prev.img ] && mv -f $RP/boot-rocknix.prev.img $RP/boot-rocknix.img
+  fi
+fi
+
+if [ "$BUILT" = stored ] || [ "$BUILT" = built ]; then
     sha256sum $RP/boot-rocknix.img > $RP/boot-rocknix.img.sha256
-    echo "rp4pro: built $RP/boot-rocknix.img" | tee -a $LOG
 
     case "${RP4PRO_BOOT_A}" in
       written) echo "rp4pro: boot_a was written and verified by the initramfs" | tee -a $LOG ;;
@@ -55,10 +98,6 @@ else
         sleep 10
         ;;
     esac
-  else
-    echo "rp4pro: rp4pro-bootimg.sh failed, see $LOG" | tee -a $LOG
-    [ -f $RP/boot-rocknix.prev.img ] && mv -f $RP/boot-rocknix.prev.img $RP/boot-rocknix.img
-  fi
 fi
 
 # mount $BOOT_ROOT ro
