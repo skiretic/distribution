@@ -2,6 +2,12 @@
 # Copyright (C) 2026-present ROCKNIX (https://github.com/ROCKNIX)
 
 PKG_NAME="valkyrie"
+# d580a6b4a49 = local branch valkyrie-audit: 10be7e57439 (below) + 5 audit
+# fixes: a6cceb85c3a push descriptor storage sized in hardware descriptors,
+# 89f6cdbf8ee flush the immutable samplers written at set allocation,
+# f9e9d455c14 constant store runs in one block and off booleans, 07af3cdfe58
+# v9 base-instance attribute mask recomputed on stride changes, d580a6b4a49
+# query views counted only inside a render pass.
 # 10be7e57439 = local branch valkyrie-rp4-59c: 15002fc81d4 (below) + 385f59587f3
 # (memory budget query reuses MemAvailable for 100 ms) + RP4-59: on a kernel
 # that answers GET_PARAM 0x52503402, fragment jobs inside one vkQueueSubmit skip
@@ -21,8 +27,8 @@ PKG_NAME="valkyrie"
 #   git archive --format=tar --prefix=valkyrie-<sha>/ <sha> | gzip -n
 # (made with macOS gzip; PKG_SHA256 is that file's). valkyrie:host must be
 # rebuilt from the same tree.
-PKG_VERSION="10be7e57439bd21ba9c8a42fc834b4924af04cfa"
-PKG_SHA256="a909668460f6040a9df52279ac18e092ff24b022811838e7384996ca581b93ca"
+PKG_VERSION="d580a6b4a49026ba76ebc4d6ec04b3ee585f5014"
+PKG_SHA256="6e4bc00b1598948e82629d0f3d065a70227c28f4e4e8c58cf75d41982dfa5946"
 PKG_LICENSE="MIT"
 PKG_SITE="https://github.com/skiretic/valkyrie"
 PKG_URL="${PKG_SITE}/archive/${PKG_VERSION}.tar.gz"

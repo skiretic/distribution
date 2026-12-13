@@ -112,19 +112,23 @@ case ${DEVICE} in
     # PMIF sends each SPMI read once (7.4's read retry hung the first PMIC
     # read), 52c: the mediatek_v2 DSI ignores 7.4's per-panel bridge.  Detail:
     # rp4pro repo research/kernel-7.4-scope.md.
+    # Image 56b (rp4pro-rocknix56b e14d4c41d1 = rp4pro-rocknix56 facb5575e7 (56's
+    # 9f149262fa + the bt IRQ-wake fix) + panfrost audit f95f5a77a707,
+    # 024d20b4ff1e, d900297227a2 + cherry-pick -x 55a78d00fb (RP4-67: the MT6893
+    # probe-time reset after perfcnt init)): image 56's kernel with the GPU fixes.
     # The board DT is linked into the Image (CONFIG_MT6893_EMBEDDED_DTB_*) and
     # replaces LK's tree in setup_arch(), so the boot_a dtb section stays stock.
     # It comes from a local tarball made with git archive (.git excluded):
-    #   git -C /Volumes/rp4build/mt6891-linux archive --format=tar --prefix=linux/ 9f149262fa \
-    #     | gzip -n -9 > /Volumes/rp4build/rocknix56-work/linux-mt6893-rocknix56.tar.gz
-    #   sha256 363dca3451d8dd461e98792660d25c230c444900653d092c9a052fdee570e434
+    #   git -C /Volumes/rp4build/mt6891-linux archive --format=tar --prefix=linux/ e14d4c41d1 \
+    #     | gzip -n -9 > /Volumes/rp4build/rocknix56b-work/linux-mt6893-rocknix56b.tar.gz
+    #   sha256 3e41c8587609d8a81a1a4b25bd381bbefbbee3ecd4c2f07dc92181b00db18748
     # MT6893_KERNEL_TARBALL overrides the path; MT6893_KERNEL_VERSION names the
-    # build dir (use the commit, e.g. "rp4pro-rocknix56-9f149262fa").
+    # build dir (use the commit, e.g. "rp4pro-rocknix56b-e14d4c41d1").
     # ROCKNIX's generic mainline/7.3 patches are not applied: they are not needed
     # here and two of them do not apply to this tree;
     # devices/MT6893/patches/linux/*.patch still apply.
-    PKG_VERSION="${MT6893_KERNEL_VERSION:-rp4pro-rocknix56-9f149262fa}"
-    PKG_URL="file://${MT6893_KERNEL_TARBALL:-/Volumes/rp4build/rocknix56-work/linux-mt6893-rocknix56.tar.gz}"
+    PKG_VERSION="${MT6893_KERNEL_VERSION:-rp4pro-rocknix56b-e14d4c41d1}"
+    PKG_URL="file://${MT6893_KERNEL_TARBALL:-/Volumes/rp4build/rocknix56b-work/linux-mt6893-rocknix56b.tar.gz}"
     PKG_SHA256=""
     PKG_PATCH_DIRS="${DEVICE}"
     # perf from this tree is untested with the ROCKNIX toolchain
