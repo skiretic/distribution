@@ -54,11 +54,12 @@ case "${DEVICE}" in
     LIBRETRO_CORES+=" dolphin-lr hakux-lr uae4arm-lr"
     ;;
   MT6893)
-    # Retroid Pocket 4 Pro: the SM8250 set without cemu-sa, rpcs3-sa, xemu-sa, steam and heroic,
+    # Retroid Pocket 4 Pro: the SM8250 set without rpcs3-sa, xemu-sa, steam and heroic,
     # plus drastic-sa and yabadabadoo-lr. GL on panfrost (GLES 3.1), Vulkan on
-    # Valkyrie; ppsspp-sa, armsx2-sa, azahar-sa and vita3k default to Vulkan.
+    # Valkyrie; ppsspp-sa, armsx2-sa, azahar-sa and vita3k default to Vulkan. cemu-sa
+    # is Vulkan only here and needs Valkyrie's geometryShader to start.
     [ "${ENABLE_32BIT}" == "true" ] && EMUS_32BIT="box86 daedalusx64-sa desmume-lr gpsp-lr pcsx_rearmed-lr yabadabadoo-lr"
-    PKG_EMUS+=" aethersx2-sa armsx2-sa azahar-sa bigpemu-sa dolphin-sa drastic-sa mednafen melonds-sa nanoboyadvance-sa \
+    PKG_EMUS+=" aethersx2-sa armsx2-sa azahar-sa bigpemu-sa cemu-sa dolphin-sa drastic-sa mednafen melonds-sa nanoboyadvance-sa \
                 skyemu-sa supermodel-sa vita3kplus-sa vita3k-sa"
     LIBRETRO_CORES+=" beetle-psx-lr beetle-saturn-lr bsnes-lr bsnes-hd-lr dolphin-lr hakux-lr kronos-lr uae4arm-lr"
     ;;
@@ -690,7 +691,7 @@ makeinstall_target() {
 
   ### Nintendo Wii U
   case ${DEVICE} in
-    SM4450|SM6450|SM8250|SM8550|SM8650|SM8750|AMD64|SDM845)
+    SM4450|SM6450|SM8250|SM8550|SM8650|SM8750|AMD64|SDM845|MT6893)
       add_emu_core wiiu cemu cemu-sa true
       add_es_system wiiu
       install_script "Start CEMU.sh"
