@@ -590,3 +590,127 @@ device_select_boot() {
   rp4_kmsg "root on UFS ${RP4_UD_LABEL} (${RP4_LOOP##*/}p1 /flash, ${RP4_LOOP##*/}p2 /storage)"
   return 0
 }
+
+# ---------------------------------------------------------------------------
+# Desktop root (Fedora LXQt): /init calls device_select_root after
+# prepare_sysroot, with the ROCKNIX SYSTEM on /sysroot and /flash, /storage
+# moved under it.  One-shot: only when /storage/.boot-desktop exists, and the
+# flag is deleted (and synced) before anything else is tried, so the start
+# after a desktop boot is ROCKNIX again whatever happens.  The desktop is the
+# ext4 image /storage/desktop/rootfs.img, mounted read-write through a loop
+# device (a file inside RP4STORAGE, i.e. inside userdata: the UFS write
+# window), with:
+#   /storage, /flash          moved from /sysroot (same mounts as ROCKNIX)
+#   /usr/lib/rocknix-system   the ROCKNIX SYSTEM squashfs (moved from /sysroot)
+#   /usr/lib/modules/<kver>   bind of its kernel modules (always this kernel's)
+#   /usr/lib/firmware         overlay: /storage/.config/firmware (the imported
+#                             Wi-Fi/BT/amp firmware) over the SYSTEM firmware
+# On success it sets NEWROOT/NEWINIT for /init's switch_root.  Any failure
+# undoes what it did and returns: the normal ROCKNIX boot goes on.
+# The ES entry REBOOT TO DESKTOP writes the flag (/usr/bin/desktop-boot-hook).
+
+RP4_DESKTOP_FLAG=/sysroot/storage/.boot-desktop
+RP4_DESKTOP_IMG=/sysroot/storage/desktop/rootfs.img
+RP4_DESKTOP_LOG=/sysroot/storage/desktop/boot.log
+RP4_DESKTOP=/desktop
+RP4_DESKTOP_SYS=usr/lib/rocknix-system
+
+# log to kmsg and storage/desktop/boot.log (wherever /storage is mounted now)
+rp4_dlog() {
+  local f
+  rp4_kmsg "desktop: $*"
+  for f in "${RP4_DESKTOP_LOG}" "${RP4_DESKTOP}${RP4_DESKTOP_LOG#/sysroot}"; do
+    if [ -d "${f%/*}" ]; then
+      echo "[$(cut -d' ' -f1 /proc/uptime)] $*" >>"${f}" 2>/dev/null
+      break
+    fi
+  done
+  return 0
+}
+
+# undo in reverse order; $1 = the last step that succeeded:
+# image (mounted) < storage < flash < system (moved) < modules (bound)
+rp4_desktop_undo() {
+  local d=${RP4_DESKTOP}
+  case "$1" in modules) umount "${d}/usr/lib/modules/$(uname -r)" ;; esac
+  case "$1" in modules|system) mount --move "${d}/${RP4_DESKTOP_SYS}" /sysroot ;; esac
+  case "$1" in modules|system|flash) mount --move "${d}/flash" /sysroot/flash ;; esac
+  case "$1" in modules|system|flash|storage) mount --move "${d}/storage" /sysroot/storage ;; esac
+  umount "${d}" 2>/dev/null
+  return 0
+}
+
+device_select_root() {
+  local d=${RP4_DESKTOP} kver rc lower ufw=/storage/.config/firmware
+
+  [ -e "${RP4_DESKTOP_FLAG}" ] || return 0
+  rm -f "${RP4_DESKTOP_FLAG}"
+  sync
+  if [ -e "${RP4_DESKTOP_FLAG}" ]; then
+    rp4_kmsg "desktop: cannot delete ${RP4_DESKTOP_FLAG}: not booting the desktop"
+    return 0
+  fi
+  kver="$(uname -r)"
+  rp4_dlog "flag found and deleted; kernel ${kver}"
+
+  if [ ! -f "${RP4_DESKTOP_IMG}" ]; then
+    rp4_dlog "no ${RP4_DESKTOP_IMG}: ROCKNIX boot"
+    return 0
+  fi
+  if [ ! -d "/sysroot/usr/lib/kernel-overlays/base/lib/modules/${kver}" ]; then
+    rp4_dlog "SYSTEM has no modules for ${kver}: ROCKNIX boot"
+    return 0
+  fi
+  if [ -x /usr/sbin/e2fsck ]; then
+    /usr/sbin/e2fsck -p "${RP4_DESKTOP_IMG}" >/dev/null 2>&1
+    rc=$?
+    rp4_dlog "e2fsck -p rootfs.img: exit ${rc}"
+    if [ ${rc} -ge 4 ]; then
+      rp4_dlog "rootfs.img has errors e2fsck -p cannot fix: ROCKNIX boot"
+      return 0
+    fi
+  fi
+
+  mkdir -p "${d}"
+  if ! mount -t ext4 -o rw,noatime,loop "${RP4_DESKTOP_IMG}" "${d}"; then
+    rp4_dlog "cannot mount rootfs.img: ROCKNIX boot"
+    return 0
+  fi
+  if [ ! -x "${d}/usr/lib/systemd/systemd" ] || [ ! -e "${d}/etc/os-release" ] ||
+     [ ! -d "${d}/storage" ] || [ ! -d "${d}/flash" ] || [ ! -d "${d}/${RP4_DESKTOP_SYS}" ] ||
+     [ ! -d "${d}/usr/lib/modules" ] || [ ! -d "${d}/usr/lib/firmware" ]; then
+    rp4_dlog "rootfs.img lacks systemd, os-release or a mount point: ROCKNIX boot"
+    rp4_desktop_undo image
+    return 0
+  fi
+  if ! mkdir -p "${d}/usr/lib/modules/${kver}"; then
+    rp4_dlog "cannot create /usr/lib/modules/${kver} in rootfs.img: ROCKNIX boot"
+    rp4_desktop_undo image
+    return 0
+  fi
+
+  mount --move /sysroot/storage "${d}/storage" || { rp4_dlog "move /storage failed"; rp4_desktop_undo image; return 0; }
+  mount --move /sysroot/flash "${d}/flash" || { rp4_dlog "move /flash failed"; rp4_desktop_undo storage; return 0; }
+  mount --move /sysroot "${d}/${RP4_DESKTOP_SYS}" || { rp4_dlog "move SYSTEM failed"; rp4_desktop_undo flash; return 0; }
+  mount --bind "${d}/${RP4_DESKTOP_SYS}/usr/lib/kernel-overlays/base/lib/modules/${kver}" "${d}/usr/lib/modules/${kver}" ||
+    { rp4_dlog "modules bind failed"; rp4_desktop_undo system; return 0; }
+
+  # firmware: the imported files win over the SYSTEM's (as kernel-overlays-setup
+  # does); without them only the SYSTEM's (Wi-Fi/BT/amp will not start)
+  lower="${d}/${RP4_DESKTOP_SYS}/usr/lib/kernel-overlays/base/lib/firmware"
+  if [ -d "${d}${ufw}" ] && [ -n "$(ls "${d}${ufw}" 2>/dev/null)" ]; then
+    lower="${d}${ufw}:${lower}"
+  else
+    rp4_dlog "no imported firmware in ${ufw}: Wi-Fi/BT will not start"
+  fi
+  if ! mount -t overlay overlay -o "ro,lowerdir=${lower}" "${d}/usr/lib/firmware"; then
+    rp4_dlog "firmware overlay failed, binding the SYSTEM firmware only"
+    mount --bind "${d}/${RP4_DESKTOP_SYS}/usr/lib/kernel-overlays/base/lib/firmware" "${d}/usr/lib/firmware" ||
+      { rp4_dlog "firmware bind failed"; rp4_desktop_undo modules; return 0; }
+  fi
+
+  NEWROOT="${d}"
+  NEWINIT=/usr/lib/systemd/systemd
+  rp4_dlog "switching to the desktop ($(. "${d}/etc/os-release"; echo "${PRETTY_NAME}"))"
+  return 0
+}
