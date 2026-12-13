@@ -47,7 +47,8 @@ case ${DEVICE} in
     ;;
   MT6893)
     # Retroid Pocket 4 Pro.  The kernel is the local rp4pro tree (MT6891-Mainline
-    # based 7.3.4), branch rp4pro-rocknix49 = f8e50b9333: rp4pro-next 303ec6da0
+    # based; 7.3.4 up to image 55, 7.4-rc6 from image 56, see below), up to
+    # image 51 branch rp4pro-rocknix49 = f8e50b9333: rp4pro-next 303ec6da0
     # (Batocera image 48's kernel; it carries the UFS RO lock with the boot_a write
     # window that the initramfs uses to install the boot_a image of an update, see
     # device.init) + system suspend at spm_lvl 3 with the RO lock
@@ -102,19 +103,28 @@ case ${DEVICE} in
     # (ufshcd_core.rp4_wb=1 rp4_clkgate=1; CMDLINE_FORCE, so not the boot
     # image's cmdline); clkgate_delay_ms stays the host's 10 ms.  RP4-55: WB
     # doubles writes for ~4 GiB, the buffer drains only with clock gating.
+    # Image 56 (rp4pro-rocknix56 9f149262fa = rp4pro-rocknix52c 99ae19cc90, the
+    # Linux 7.4-rc6 port with the 52b PMIF and 52c DSI fixes, + cherry-pick -x of
+    # 52b69f9e60 and f449fac442 + a 7.4 API fix): image 55 on 7.4-rc6.  UFS as 55:
+    # built in, GPT-name windows, WB + clock gating on at boot.  The 52 notes:
+    # 7.4 port of the 268 rocknix49 commits (2 mtk_wdt ones upstream in 7.4),
+    # RP4-56 power-down on unbind (ufshcd_core.remove_powerdown), 52b: MT6893
+    # PMIF sends each SPMI read once (7.4's read retry hung the first PMIC
+    # read), 52c: the mediatek_v2 DSI ignores 7.4's per-panel bridge.  Detail:
+    # rp4pro repo research/kernel-7.4-scope.md.
     # The board DT is linked into the Image (CONFIG_MT6893_EMBEDDED_DTB_*) and
     # replaces LK's tree in setup_arch(), so the boot_a dtb section stays stock.
     # It comes from a local tarball made with git archive (.git excluded):
-    #   git -C /Volumes/rp4build/mt6891-linux archive --format=tar --prefix=linux/ f449fac442 \
-    #     | gzip -n -9 > /Volumes/rp4build/rocknix54-work/linux-mt6893-rocknix54.tar.gz
-    #   sha256 90a384f6036e89316c4671a538121807e858bda975e8ad439bb98d6e054ac71d
+    #   git -C /Volumes/rp4build/mt6891-linux archive --format=tar --prefix=linux/ 9f149262fa \
+    #     | gzip -n -9 > /Volumes/rp4build/rocknix56-work/linux-mt6893-rocknix56.tar.gz
+    #   sha256 363dca3451d8dd461e98792660d25c230c444900653d092c9a052fdee570e434
     # MT6893_KERNEL_TARBALL overrides the path; MT6893_KERNEL_VERSION names the
-    # build dir (use the commit, e.g. "rp4pro-rocknix54-f449fac442").
+    # build dir (use the commit, e.g. "rp4pro-rocknix56-9f149262fa").
     # ROCKNIX's generic mainline/7.3 patches are not applied: they are not needed
     # here and two of them do not apply to this tree;
     # devices/MT6893/patches/linux/*.patch still apply.
-    PKG_VERSION="${MT6893_KERNEL_VERSION:-rp4pro-rocknix54-f449fac442}"
-    PKG_URL="file://${MT6893_KERNEL_TARBALL:-/Volumes/rp4build/rocknix54-work/linux-mt6893-rocknix54.tar.gz}"
+    PKG_VERSION="${MT6893_KERNEL_VERSION:-rp4pro-rocknix56-9f149262fa}"
+    PKG_URL="file://${MT6893_KERNEL_TARBALL:-/Volumes/rp4build/rocknix56-work/linux-mt6893-rocknix56.tar.gz}"
     PKG_SHA256=""
     PKG_PATCH_DIRS="${DEVICE}"
     # perf from this tree is untested with the ROCKNIX toolchain
