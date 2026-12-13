@@ -1296,6 +1296,12 @@ for arg in $(cat /proc/cmdline); do
   esac
 done
 
+# Device hook (devices/<DEVICE>/device.init): may change boot=, disk= and
+# RUN_FSCK_DISKS before anything is checked or mounted
+if type device_select_boot >/dev/null 2>&1; then
+  device_select_boot
+fi
+
 # hide kernel log messages on console
 if [ "${QUIET}" = "yes" ]; then
   echo '1 4 1 7' > /proc/sys/kernel/printk
