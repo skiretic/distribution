@@ -100,19 +100,23 @@ case ${DEVICE} in
     # mtk-mcupm-cpufreq's first PMIC read); MT6893's PMIF sends each SPMI read
     # once again, without 7.4's read retry (84c72fc05f73), and the cpufreq
     # probe names each PMIC read and reports a failed one.
+    # Image 52c (rp4pro-rocknix52c 99ae19cc90): 52b oopsed at 1.24 s in the DSI
+    # bind (no DSI connector): 7.4 gives every drm_panel its own bridge, which the
+    # mediatek_v2 DSI took for a downstream bridge; it now ignores the panel's
+    # own bridge and creates its connector as on 7.3.
     # The board DT is linked into the Image (CONFIG_MT6893_EMBEDDED_DTB_*) and
     # replaces LK's tree in setup_arch(), so the boot_a dtb section stays stock.
     # It comes from a local tarball made with git archive (.git excluded):
-    #   git -C /Volumes/rp4build/mt6891-linux archive --format=tar --prefix=linux/ d6240191b6 \
-    #     | gzip -n -9 > /Volumes/rp4build/rocknix52b-work/linux-mt6893-rocknix52b.tar.gz
-    #   sha256 6280dc76b603fc40e2f5b3589f5a9c20e52efce39a4976824b997733491ef912
+    #   git -C /Volumes/rp4build/mt6891-linux archive --format=tar --prefix=linux/ 99ae19cc90 \
+    #     | gzip -n -9 > /Volumes/rp4build/rocknix52c-work/linux-mt6893-rocknix52c.tar.gz
+    #   sha256 7ec787728d65ab380e0c2a562e86ec05a2a4a51f15ddc35a741ea0e7124559f2
     # MT6893_KERNEL_TARBALL overrides the path; MT6893_KERNEL_VERSION names the
-    # build dir (use the commit, e.g. "rp4pro-rocknix52b-d6240191b6").
+    # build dir (use the commit, e.g. "rp4pro-rocknix52c-99ae19cc90").
     # ROCKNIX's generic mainline/7.3 patches are not applied: they are not needed
     # here and two of them do not apply to this tree;
     # devices/MT6893/patches/linux/*.patch still apply.
-    PKG_VERSION="${MT6893_KERNEL_VERSION:-rp4pro-rocknix52b-d6240191b6}"
-    PKG_URL="file://${MT6893_KERNEL_TARBALL:-/Volumes/rp4build/rocknix52b-work/linux-mt6893-rocknix52b.tar.gz}"
+    PKG_VERSION="${MT6893_KERNEL_VERSION:-rp4pro-rocknix52c-99ae19cc90}"
+    PKG_URL="file://${MT6893_KERNEL_TARBALL:-/Volumes/rp4build/rocknix52c-work/linux-mt6893-rocknix52c.tar.gz}"
     PKG_SHA256=""
     PKG_PATCH_DIRS="${DEVICE}"
     # perf from this tree is untested with the ROCKNIX toolchain
