@@ -87,19 +87,25 @@ case ${DEVICE} in
     # a cache clean before L2 power-off and before a reset while a job skipped
     # its end clean; panfrost.skip_cache_flush=0 ignores the bits; a file that
     # uses the bits runs without flush reduction.
+    # Image 53 (rp4pro-rocknix53 52b69f9e60 = f8e50b9333 + cherry-pick -x of
+    # rp4pro-installer 6661b2ff6, RP4-53): the UFS drivers are built in again
+    # and the RO lock has the two write windows userdata + boot_a, found by GPT
+    # partition name at boot (primary + backup GPT checked, set once;
+    # ufshcd_core.wp_state), no compiled LBAs; ROCKNIX runs from the SD card by
+    # default and can be installed into userdata (rp4pro-install-internal).
     # The board DT is linked into the Image (CONFIG_MT6893_EMBEDDED_DTB_*) and
     # replaces LK's tree in setup_arch(), so the boot_a dtb section stays stock.
     # It comes from a local tarball made with git archive (.git excluded):
-    #   git -C /Volumes/rp4build/mt6891-linux archive --format=tar --prefix=linux/ f8e50b9333 \
-    #     | gzip -n -9 > /Volumes/rp4build/rocknix49-work/linux-mt6893-rocknix49.tar.gz
-    #   sha256 3aae14ec3fb77ef59c18d9669d19225ea3f3899d6e6095db7aa643041a9990e8
+    #   git -C /Volumes/rp4build/mt6891-linux archive --format=tar --prefix=linux/ 52b69f9e60 \
+    #     | gzip -n -9 > /Volumes/rp4build/rocknix53-work/linux-mt6893-rocknix53.tar.gz
+    #   sha256 a6bd61aceb38abe1dd0bc5a41414916da9e1bfacf7d8faafa3ba141104d48344
     # MT6893_KERNEL_TARBALL overrides the path; MT6893_KERNEL_VERSION names the
-    # build dir (use the commit, e.g. "rp4pro-rocknix49-f8e50b9333").
+    # build dir (use the commit, e.g. "rp4pro-rocknix53-52b69f9e60").
     # ROCKNIX's generic mainline/7.3 patches are not applied: they are not needed
     # here and two of them do not apply to this tree;
     # devices/MT6893/patches/linux/*.patch still apply.
-    PKG_VERSION="${MT6893_KERNEL_VERSION:-rp4pro-rocknix49-f8e50b9333}"
-    PKG_URL="file://${MT6893_KERNEL_TARBALL:-/Volumes/rp4build/rocknix49-work/linux-mt6893-rocknix49.tar.gz}"
+    PKG_VERSION="${MT6893_KERNEL_VERSION:-rp4pro-rocknix53-52b69f9e60}"
+    PKG_URL="file://${MT6893_KERNEL_TARBALL:-/Volumes/rp4build/rocknix53-work/linux-mt6893-rocknix53.tar.gz}"
     PKG_SHA256=""
     PKG_PATCH_DIRS="${DEVICE}"
     # perf from this tree is untested with the ROCKNIX toolchain
