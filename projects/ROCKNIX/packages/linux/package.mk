@@ -98,6 +98,10 @@ case ${DEVICE} in
     # switched on under the RO lock (SCSI_UFS_RP4PRO_WB / _CLKGATE); both off
     # at boot (ufshcd_core.rp4_wb / rp4_clkgate = 0), sysfs wb_on and
     # clkgate_enable switch them at run time.
+    # Image 55 (same kernel source): both ON at boot through CONFIG_CMDLINE
+    # (ufshcd_core.rp4_wb=1 rp4_clkgate=1; CMDLINE_FORCE, so not the boot
+    # image's cmdline); clkgate_delay_ms stays the host's 10 ms.  RP4-55: WB
+    # doubles writes for ~4 GiB, the buffer drains only with clock gating.
     # The board DT is linked into the Image (CONFIG_MT6893_EMBEDDED_DTB_*) and
     # replaces LK's tree in setup_arch(), so the boot_a dtb section stays stock.
     # It comes from a local tarball made with git archive (.git excluded):
