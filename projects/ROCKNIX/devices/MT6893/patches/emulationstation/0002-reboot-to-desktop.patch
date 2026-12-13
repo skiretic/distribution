@@ -1,0 +1,81 @@
+From: skiretic <110794507+skiretic@users.noreply.github.com>
+Subject: [PATCH] REBOOT TO DESKTOP in the quit menu, driven by a device hook
+
+The quit menu gets REBOOT TO DESKTOP when the device provides
+/usr/bin/desktop-boot-hook:
+
+  check   read-only: can the desktop start (exit 0); lines say why not
+  arm     boot the desktop once at the next start (exit 0), then ES reboots
+
+The desktop boot is one-shot (the initramfs deletes the flag before it
+tries), so the start after it comes back to ES.  No device names in ES.
+---
+diff -ru a/es-app/src/ApiSystem.cpp b/es-app/src/ApiSystem.cpp
+--- a/es-app/src/ApiSystem.cpp
++++ b/es-app/src/ApiSystem.cpp
+@@ -2098,6 +2098,13 @@
+ }
+ 
+ const std::string ApiSystem::INTERNAL_INSTALL_HOOK = "/usr/bin/install-internal-hook";
++const std::string ApiSystem::DESKTOP_BOOT_HOOK = "/usr/bin/desktop-boot-hook";
++
++bool ApiSystem::hasDesktopBoot()
++{
++	return Utils::FileSystem::exists(DESKTOP_BOOT_HOOK);
++}
++
+ 
+ bool ApiSystem::hasInternalInstall()
+ {
+diff -ru a/es-app/src/ApiSystem.h b/es-app/src/ApiSystem.h
+--- a/es-app/src/ApiSystem.h
++++ b/es-app/src/ApiSystem.h
+@@ -436,6 +436,11 @@
+ 	// Install to internal storage: a device hook (commands: where, check, rom-plan,
+ 	// install --erase-android-userdata --roms all|none|SYS,..., format-card --erase-sd-card)
+ 	static const std::string INTERNAL_INSTALL_HOOK;
++
++	// Reboot to the desktop distro: a device hook (commands: check = can it start,
++	// lines say why not, exit 0 = yes; arm = boot it once at the next start)
++	static const std::string DESKTOP_BOOT_HOOK;
++	static bool hasDesktopBoot();
+ 	static bool hasInternalInstall();
+ 
+ protected:
+diff -ru a/es-app/src/guis/GuiMenu.cpp b/es-app/src/guis/GuiMenu.cpp
+--- a/es-app/src/guis/GuiMenu.cpp
++++ b/es-app/src/guis/GuiMenu.cpp
+@@ -6449,6 +6449,33 @@
+ 			_("NO"), nullptr));
+ 	}, "iconRestart");
+ 
++	if (ApiSystem::hasDesktopBoot())
++	{
++		s->addEntry(_("REBOOT TO DESKTOP"), false, [window] {
++			std::string msg;
++			auto check = ApiSystem::executeScriptLegacy(ApiSystem::DESKTOP_BOOT_HOOK + " check 2>&1",
++				[&msg](const std::string line) { msg += (msg.empty() ? "" : "\n") + line; });
++			if (check.second != 0)
++			{
++				window->pushGui(new GuiMsgBox(window, _("THE DESKTOP CANNOT START:") + std::string("\n\n") + msg, _("OK"), nullptr));
++				return;
++			}
++			window->pushGui(new GuiMsgBox(window, _("REBOOT TO THE DESKTOP?\n\nFOR ONE START ONLY: THE START AFTER THAT (\"REBOOT TO GAMES\" ON THE DESKTOP, OR OFF AND ON) COMES BACK HERE."),
++				_("YES"), [window] {
++					std::string out;
++					auto arm = ApiSystem::executeScriptLegacy(ApiSystem::DESKTOP_BOOT_HOOK + " arm 2>&1",
++						[&out](const std::string line) { out += (out.empty() ? "" : "\n") + line; });
++					if (arm.second != 0)
++					{
++						window->pushGui(new GuiMsgBox(window, _("THE DESKTOP CANNOT START:") + std::string("\n\n") + out, _("OK"), nullptr));
++						return;
++					}
++					Utils::Platform::quitES(Utils::Platform::QuitMode::REBOOT);
++				},
++				_("NO"), nullptr));
++		}, "iconRestart");
++	}
++
+ 	if (ApiSystem::getInstance()->isScriptingSupported(ApiSystem::SUSPEND))
+ 	{
+ 		s->addEntry(_("SUSPEND SYSTEM"), false, [window, s] {
