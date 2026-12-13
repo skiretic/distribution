@@ -2,6 +2,12 @@
 # Copyright (C) 2026-present ROCKNIX (https://github.com/ROCKNIX)
 
 PKG_NAME="valkyrie"
+# 72602a542e3 = local branch valkyrie-56d: valkyrie-va dc1ff3d3ab4 (on
+# valkyrie-56c e517fef9cb7, below: heap/budget sized from the user GPU VA the
+# kernel reports, GET_PARAM 0x52503403, RP4-78) merged with valkyrie-gs
+# 075ef5aeedd (the 4 GS commits after 6dc0ac5e82f: e9a20d5f326 cube-layer
+# preload, fd29b00e190 workgroup memory, 5ada833237c GS vertex guard,
+# 075ef5aeedd indirect GS index size); clean merge.
 # e517fef9cb7 = local branch valkyrie-56c: valkyrie-gs 6dc0ac5e82f (on
 # valkyrie-vstores on 10be7e57439: a4a33b751ef vertexPipelineStoresAndAtomics
 # (RP4-71), b141939f5f1 + 6dc0ac5e82f geometry shaders on the v9 job manager)
@@ -31,8 +37,8 @@ PKG_NAME="valkyrie"
 #   git archive --format=tar --prefix=valkyrie-<sha>/ <sha> | gzip -n
 # (made with macOS gzip; PKG_SHA256 is that file's). valkyrie:host must be
 # rebuilt from the same tree.
-PKG_VERSION="e517fef9cb7bc6a91e664adbfaaf7e9b1b30114b"
-PKG_SHA256="6e633a57f4c04e068fa79700a926873c8b7634c576e5e3b09223dbcd729f95ff"
+PKG_VERSION="72602a542e34ed04eabdb68afe39659dbeb1d4eb"
+PKG_SHA256="06ebe541923e98a13d2786ab5019a94bd12dcab9c177288ef1e172840bf9048b"
 PKG_LICENSE="MIT"
 PKG_SITE="https://github.com/skiretic/valkyrie"
 PKG_URL="${PKG_SITE}/archive/${PKG_VERSION}.tar.gz"

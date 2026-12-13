@@ -119,19 +119,22 @@ case ${DEVICE} in
     # Image 56c (rp4pro-rocknix56c 0dae9a189adf = 56b's e14d4c41d1 + bc9b6bcca860,
     # 3a889f1866a5 (cycle counter refs), 0dae9a189adf (pre-reset L2 clean under
     # the reset lock)).
+    # Image 56d (rp4pro-rocknix56d f80848b6fed5 = 56c's 0dae9a189adf + f80848b6fed5
+    # (RP4-78: 40-bit user GPU VA for 64-bit clients, panfrost.user_va_bits,
+    # GET_PARAM 0x52503403)).
     # The board DT is linked into the Image (CONFIG_MT6893_EMBEDDED_DTB_*) and
     # replaces LK's tree in setup_arch(), so the boot_a dtb section stays stock.
     # It comes from a local tarball made with git archive (.git excluded):
-    #   git -C /Volumes/rp4build/mt6891-linux archive --format=tar --prefix=linux/ 0dae9a189adf \
-    #     | gzip -n -9 > /Volumes/rp4build/rocknix56c-work/linux-mt6893-rocknix56c.tar.gz
-    #   sha256 06179da72f05fe29bd02440a9d4ec18c53fdee99e21370ea19ca98db14bff75d
+    #   git -C /Volumes/rp4build/mt6891-linux archive --format=tar --prefix=linux/ f80848b6fed5 \
+    #     | gzip -n -9 > /Volumes/rp4build/rocknix56d-work/linux-mt6893-rocknix56d.tar.gz
+    #   sha256 383a86f3147e575cd353e50716ad489546f270015a5ca0720ccc9e4d67c012ec
     # MT6893_KERNEL_TARBALL overrides the path; MT6893_KERNEL_VERSION names the
-    # build dir (use the commit, e.g. "rp4pro-rocknix56c-0dae9a189adf").
+    # build dir (use the commit, e.g. "rp4pro-rocknix56d-f80848b6fed5").
     # ROCKNIX's generic mainline/7.3 patches are not applied: they are not needed
     # here and two of them do not apply to this tree;
     # devices/MT6893/patches/linux/*.patch still apply.
-    PKG_VERSION="${MT6893_KERNEL_VERSION:-rp4pro-rocknix56c-0dae9a189adf}"
-    PKG_URL="file://${MT6893_KERNEL_TARBALL:-/Volumes/rp4build/rocknix56c-work/linux-mt6893-rocknix56c.tar.gz}"
+    PKG_VERSION="${MT6893_KERNEL_VERSION:-rp4pro-rocknix56d-f80848b6fed5}"
+    PKG_URL="file://${MT6893_KERNEL_TARBALL:-/Volumes/rp4build/rocknix56d-work/linux-mt6893-rocknix56d.tar.gz}"
     PKG_SHA256=""
     PKG_PATCH_DIRS="${DEVICE}"
     # perf from this tree is untested with the ROCKNIX toolchain
