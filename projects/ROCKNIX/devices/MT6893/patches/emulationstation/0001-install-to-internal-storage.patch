@@ -12,7 +12,9 @@ only shows its output:
   install --erase-android-userdata --roms all|none|SYS,SYS
                          progress lines, last line "RESULT: ..."; running it
                          again after an interruption resumes
-  format-card --erase-sd-card
+  format-card --erase-sd-card [--discard-card-roms]
+                         refused while the card holds games that are not on
+                         internal storage: "CARDONLY <files> <KiB>"
 
 Running from the SD card: SD CARD INSTALL (in use, the default: an info box,
 nothing changes) and INSTALL TO INTERNAL STORAGE = check (FAIL lines shown,
@@ -20,7 +22,10 @@ nothing changed), warning with the hook's WARN lines, the ROM choice (copy all
 or leave them on the card when they fit; choose systems or leave them on the
 card when they do not), a last confirmation, the install with live progress,
 REBOOT NOW.  Running from internal storage: USE THIS SD CARD AS ROM STORAGE
-with two confirmations.  No device names in ES.
+with two confirmations; when the hook refuses because the card holds games
+that are not on internal storage, ES shows how many files and MiB would be
+lost and offers ERASE ANYWAY (one more confirmation, then
+--discard-card-roms).  No device names in ES.
 
 GuiMsgBox: a message too tall for its box used the whole screen, so its
 buttons sat under the help prompts (the install warning with its WARN
@@ -61,7 +66,7 @@ diff -ru a/es-app/src/ApiSystem.h b/es-app/src/ApiSystem.h
 diff -ru a/es-app/src/guis/GuiMenu.cpp b/es-app/src/guis/GuiMenu.cpp
 --- a/es-app/src/guis/GuiMenu.cpp
 +++ b/es-app/src/guis/GuiMenu.cpp
-@@ -589,6 +589,224 @@
+@@ -589,8 +589,265 @@
  	});
  
  	mWindow->pushGui(s);
@@ -158,8 +163,8 @@ diff -ru a/es-app/src/guis/GuiMenu.cpp b/es-app/src/guis/GuiMenu.cpp
 +		internalInstallConfirm(window, arg);
 +	});
 +	window->pushGui(s);
-+}
-+
+ }
+ 
 +static void internalInstallRoms(Window* window)
 +{
 +	window->pushGui(new GuiLoading<std::shared_ptr<InternalRomPlan>>(window, _("MEASURING THE GAMES ON THE CARD"),
@@ -256,42 +261,81 @@ diff -ru a/es-app/src/guis/GuiMenu.cpp b/es-app/src/guis/GuiMenu.cpp
 +		_("ROCKNIX RUNS FROM THIS SD CARD (SD CARD INSTALL, THE DEFAULT). NOTHING IS WRITTEN TO THE INTERNAL STORAGE; ANDROID STAYS AS IT IS. TO MOVE ROCKNIX AND YOUR GAMES TO THE INTERNAL STORAGE, CHOOSE INSTALL TO INTERNAL STORAGE.")));
 +}
 +
++// Formats the SD card through the hook; discard = erase games that are only on the card.
++// When the hook refuses because of such games ("CARDONLY <files> <KiB>"), says how much
++// would be lost and offers ERASE ANYWAY with one more confirmation.
++static void romCardFormatRun(Window* window, bool discard)
++{
++	window->pushGui(new GuiLoading<std::pair<int, std::vector<std::string>>>(window, _("FORMATTING THE SD CARD"),
++		[discard](IGuiLoadingHandler* gui)
++		{
++			int rc = 1;
++			std::vector<std::string> lines;
++			std::string msg = internalInstallRun(std::string("format-card --erase-sd-card") + (discard ? " --discard-card-roms" : ""),
++				rc, &lines, [gui](const std::string line) { gui->setText(line); });
++			lines.push_back(msg);
++			return std::pair<int, std::vector<std::string>>(rc, lines);
++		},
++		[window, discard](std::pair<int, std::vector<std::string>> result)
++		{
++			std::string msg = result.second.back();
++			long long files = -1, kib = 0;
++			for (auto& line : result.second)
++			{
++				auto t = Utils::String::split(line, ' ');
++				if (t.size() >= 3 && t[0] == "CARDONLY")
++				{
++					files = atoll(t[1].c_str());
++					kib = atoll(t[2].c_str());
++				}
++			}
++
++			if (result.first == 0 || discard || files <= 0)
++			{
++				window->pushGui(new GuiMsgBox(window, msg));
++				return;
++			}
++
++			char nf[32], mib[32];
++			snprintf(nf, sizeof(nf), "%lld", files);
++			snprintf(mib, sizeof(mib), "%lld MiB", (kib + 1023) / 1024);
++			std::string lost = std::string(nf) + " " + _("GAME FILES") + ", " + mib;
++			window->pushGui(new GuiMsgBox(window,
++				_("THE SD CARD HOLDS GAMES THAT ARE NOT ON THE INTERNAL STORAGE. FORMATTING THE CARD DELETES THEM. NOTHING WAS CHANGED.") + "\n\n" +
++				_("WOULD BE LOST") + ": " + lost,
++				_("ERASE ANYWAY"), [window, lost]
++				{
++					window->pushGui(new GuiMsgBox(window,
++						_("LAST CONFIRMATION: DELETE THESE GAMES AND ERASE THE SD CARD NOW?") + "\n\n" + lost,
++						_("ERASE"), [window] { romCardFormatRun(window, true); },
++						_("CANCEL"), nullptr, ICON_WARNING));
++				},
++				_("CANCEL"), nullptr, ICON_WARNING));
++		}));
++}
++
 +// USE THIS SD CARD AS ROM STORAGE: only while running from internal storage.
 +void GuiMenu::openRomCardFormat()
 +{
 +	Window* window = mWindow;
 +	window->pushGui(new GuiMsgBox(window,
-+		_("ERASE THE WHOLE SD CARD AND MAKE IT AN EMPTY ROM CARD (EXFAT, LABEL RP4ROMS, READABLE ON A PC)? EVERYTHING ON IT IS LOST, INCLUDING THE ROCKNIX SYSTEM ON IT: IT IS NO LONGER A RESCUE CARD. GAMES THAT ARE ONLY ON THE CARD ARE NOT ERASED: THE FORMAT IS REFUSED."),
++		_("ERASE THE WHOLE SD CARD AND MAKE IT AN EMPTY ROM CARD (EXFAT, LABEL RP4ROMS, READABLE ON A PC)? EVERYTHING ON IT IS LOST, INCLUDING THE ROCKNIX SYSTEM ON IT: IT IS NO LONGER A RESCUE CARD. IF IT HOLDS GAMES THAT ARE NOT ON THE INTERNAL STORAGE, NOTHING IS ERASED AND YOU ARE ASKED AGAIN."),
 +		_("CONTINUE"), [window]
 +		{
 +			window->pushGui(new GuiMsgBox(window, _("LAST CONFIRMATION: ERASE THE SD CARD NOW?"),
-+				_("ERASE"), [window]
-+				{
-+					window->pushGui(new GuiLoading<std::pair<int, std::string>>(window, _("FORMATTING THE SD CARD"),
-+						[](IGuiLoadingHandler* gui)
-+						{
-+							int rc = 1;
-+							std::string msg = internalInstallRun("format-card --erase-sd-card", rc, nullptr,
-+								[gui](const std::string line) { gui->setText(line); });
-+							return std::pair<int, std::string>(rc, msg);
-+						},
-+						[window](std::pair<int, std::string> result)
-+						{
-+							window->pushGui(new GuiMsgBox(window, result.second));
-+						}));
-+				},
++				_("ERASE"), [window] { romCardFormatRun(window, false); },
 +				_("CANCEL"), nullptr, ICON_WARNING));
 +		},
 +		_("CANCEL"), nullptr, ICON_WARNING));
- }
- 
- void GuiMenu::openDmdSettings()
-@@ -3200,6 +3418,26 @@
- 		});
- 
- 		s->addEntry(_("SYSTEM MANAGEMENT AND RESET"), true, [this] { openResetOptions(); });
-+	}
++}
 +
+ void GuiMenu::openDmdSettings()
+ {
+ 	auto s = new GuiSettings(mWindow, _("DMD").c_str());
+@@ -3202,6 +3459,26 @@
+ 		s->addEntry(_("SYSTEM MANAGEMENT AND RESET"), true, [this] { openResetOptions(); });
+ 	}
+ 
 +	// SD card install (the default) or install to internal storage (device hook),
 +	// offered while running from the SD card; once running from internal storage,
 +	// the SD card can become ROM storage
@@ -310,9 +354,11 @@ diff -ru a/es-app/src/guis/GuiMenu.cpp b/es-app/src/guis/GuiMenu.cpp
 +			s->addGroup(_("INSTALLATION"));
 +			s->addEntry(_("USE THIS SD CARD AS ROM STORAGE"), true, [this] { openRomCardFormat(); });
 +		}
- 	}
- 
++	}
++
  	auto pthis = this;
+ 	s->onFinalize([s, pthis, window]
+ 	{
 diff -ru a/es-app/src/guis/GuiMenu.h b/es-app/src/guis/GuiMenu.h
 --- a/es-app/src/guis/GuiMenu.h
 +++ b/es-app/src/guis/GuiMenu.h

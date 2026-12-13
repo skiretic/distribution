@@ -28,7 +28,8 @@
 #       booted from internal storage only: the SD card becomes one exFAT
 #       partition RP4ROMS with a roms/ folder per system (EVERYTHING on it is
 #       erased).  Refused while the card holds ROM files that are not on internal
-#       storage (same path and size), unless --discard-card-roms.
+#       storage (same path and size), unless --discard-card-roms; the refusal
+#       prints "CARDONLY <files> <KiB>" (the menu offers ERASE ANYWAY).
 #   rp4pro-install-internal status | where      (where: sd, internal or unknown)
 #   rp4pro-install-internal [ask]       (on a terminal: asks, two typed confirmations)
 #
@@ -787,7 +788,7 @@ card_ro_umount() {
 }
 
 format_card() {
-  local discard=$1 src card cs sz st sys m dir r
+  local discard=$1 src card cs sz st sys m dir r nfiles=0 nkib=0 id seen=
   FAILED=0
   src=$(mount_src "${FLASH}")
   case "${src}" in
@@ -812,23 +813,32 @@ format_card() {
     m="${MNT}/cardchk/${cs##*/}"; mkdir -p "${m}"
     mount -o ro "${cs}" "${m}" 2>/dev/null && echo "${cs} ${m}" >>"${MNT}/.cardro" || rmdir "${m}"
   done
-  for cs in $(awk -v d="${DEV}/${card}" 'index($1, d) == 1 { print $2 }' "${CARD_MOUNTS}") \
-            $(awk '{ print $2 }' "${MNT}/.cardro" 2>/dev/null); do
+  # each mount point once: the read-only check mounts are in /proc/mounts too
+  for cs in $( { awk -v d="${DEV}/${card}" 'index($1, d) == 1 { print $2 }' "${CARD_MOUNTS}"
+                 awk '{ print $2 }' "${MNT}/.cardro" 2>/dev/null; } | sort -u); do
     for dir in "${cs}/roms" "${cs}/games-internal/roms"; do
       [ -d "${dir}" ] || continue
+      # the same folder seen through another mount (bind mounts, the check mounts): count it once
+      id=$(stat -c '%d:%i' "${dir}" 2>/dev/null)
+      case " ${seen} " in *" ${id} "*) continue ;; esac
+      seen="${seen} ${id}"
       r=$(card_only "${dir}" "${STORAGE}/games-internal/roms")
       [ "${r% *}" = 0 ] && continue
+      nfiles=$((nfiles + ${r% *})); nkib=$((nkib + ${r#* }))
       if [ "${discard}" = yes ]; then
         say "WARN  ${r% *} ROM files ($(( ${r#* } / 1024 )) MiB) are only on the card: erased as asked (--discard-card-roms)"
       else
         echo "FAIL  ${r% *} ROM files ($(( ${r#* } / 1024 )) MiB) in ${dir} are not on internal storage"
-        echo "RESULT: FAILED: the SD card holds games that are not on internal storage; copy them first (or pass --discard-card-roms). Nothing was changed."
-        card_ro_umount
-        return 1
       fi
     done
   done
   card_ro_umount
+  if [ ${nfiles} -gt 0 ] && [ "${discard}" != yes ]; then
+    # for the menu: what would be lost (files, KiB); it offers to erase anyway
+    echo "CARDONLY ${nfiles} ${nkib}"
+    echo "RESULT: NOT FORMATTED. The SD card holds ${nfiles} game files ($((nkib / 1024)) MiB) that are not on internal storage; formatting would delete them. Nothing was changed. Copy them to internal storage first, or delete them with the card: rp4pro-install-internal format-card --erase-sd-card --discard-card-roms"
+    return 1
+  fi
   # unmount the card (games-external, per-system merge mounts, roms)
   for m in $(awk '$2 ~ "^/storage/roms/" { print $2 }' /proc/mounts | sort -r); do umount "${m}" 2>/dev/null; done
   for cs in $(awk -v d="${DEV}/${card}" 'index($1, d) == 1 { print $2 }' /proc/mounts | sort -r); do
