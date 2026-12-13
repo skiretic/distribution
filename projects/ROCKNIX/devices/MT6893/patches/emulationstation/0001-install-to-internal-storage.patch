@@ -1,22 +1,28 @@
 From: skiretic <110794507+skiretic@users.noreply.github.com>
-Subject: [PATCH] INSTALL TO INTERNAL STORAGE driven by a device hook
+Subject: [PATCH] INSTALLATION menu: SD card install or install to internal storage, driven by a device hook
 
-System settings gets an INTERNAL STORAGE group when the device provides
+System settings gets an INSTALLATION group when the device provides
 /usr/bin/install-internal-hook.  The hook owns all checks and writes; ES
 only shows its output:
 
   where                  sd | internal | unknown (what the system runs from)
   check                  read-only checks; OK/WARN/FAIL lines, exit 0 = ready
-  install --erase-android-userdata [--copy-storage]
-                         progress lines, last line "RESULT: ..."
+  rom-plan               read-only; "ROMPLAN base|free|total <KiB>",
+                         "ROMPLAN sys <name> <KiB>", "ROMPLAN fits yes|no"
+  install --erase-android-userdata --roms all|none|SYS,SYS
+                         progress lines, last line "RESULT: ..."; running it
+                         again after an interruption resumes
   format-card --erase-sd-card
 
-Running from the SD card: INSTALL TO INTERNAL STORAGE = check (FAIL lines
-shown, nothing changed), warning with the hook's WARN lines, copy-settings
-question, a last confirmation, the install with live progress, REBOOT NOW.
-Running from internal storage: FORMAT SD CARD AS ROM CARD with two
-confirmations.  No device names in ES.
+Running from the SD card: SD CARD INSTALL (in use, the default: an info box,
+nothing changes) and INSTALL TO INTERNAL STORAGE = check (FAIL lines shown,
+nothing changed), warning with the hook's WARN lines, the ROM choice (copy all
+or leave them on the card when they fit; choose systems or leave them on the
+card when they do not), a last confirmation, the install with live progress,
+REBOOT NOW.  Running from internal storage: USE THIS SD CARD AS ROM STORAGE
+with two confirmations.  No device names in ES.
 ---
+diff --color -ru a/es-app/src/ApiSystem.cpp b/es-app/src/ApiSystem.cpp
 --- a/es-app/src/ApiSystem.cpp
 +++ b/es-app/src/ApiSystem.cpp
 @@ -2097,6 +2097,13 @@
@@ -33,23 +39,25 @@ confirmations.  No device names in ES.
  std::pair<std::string, int> ApiSystem::executeScriptLegacy(const std::string& command, const std::function<void(const std::string)>& func)
  {
  	std::cout << "ApiSystem::executeScriptLegacy -> " << command << std::endl;
+diff --color -ru a/es-app/src/ApiSystem.h b/es-app/src/ApiSystem.h
 --- a/es-app/src/ApiSystem.h
 +++ b/es-app/src/ApiSystem.h
 @@ -433,6 +433,11 @@
  	static std::pair<std::string, int> executeScriptLegacy(const std::string& command, const std::function<void(const std::string)>& func);
  	static std::vector<std::string> executeScriptLegacy(const std::string& command);
  
-+	// Install to internal storage: a device hook (commands: where, check,
-+	// install --erase-android-userdata [--copy-storage], format-card --erase-sd-card)
++	// Install to internal storage: a device hook (commands: where, check, rom-plan,
++	// install --erase-android-userdata --roms all|none|SYS,..., format-card --erase-sd-card)
 +	static const std::string INTERNAL_INSTALL_HOOK;
 +	static bool hasInternalInstall();
 +
  protected:
  	ApiSystem();
  
+diff --color -ru a/es-app/src/guis/GuiMenu.cpp b/es-app/src/guis/GuiMenu.cpp
 --- a/es-app/src/guis/GuiMenu.cpp
 +++ b/es-app/src/guis/GuiMenu.cpp
-@@ -591,6 +591,126 @@
+@@ -591,6 +591,224 @@
  	mWindow->pushGui(s);
  }
  
@@ -72,13 +80,13 @@ confirmations.  No device names in ES.
 +	return last;
 +}
 +
-+static void internalInstallStart(Window* window, bool copyStorage)
++static void internalInstallStart(Window* window, const std::string& roms)
 +{
 +	window->pushGui(new GuiLoading<std::pair<int, std::string>>(window, _("INSTALLING TO INTERNAL STORAGE"),
-+		[copyStorage](IGuiLoadingHandler* gui)
++		[roms](IGuiLoadingHandler* gui)
 +		{
 +			int rc = 1;
-+			std::string msg = internalInstallRun(std::string("install --erase-android-userdata") + (copyStorage ? " --copy-storage" : ""),
++			std::string msg = internalInstallRun("install --erase-android-userdata --roms " + roms,
 +				rc, nullptr, [gui](const std::string line) { gui->setText(line); });
 +			return std::pair<int, std::string>(rc, msg);
 +		},
@@ -89,20 +97,116 @@ confirmations.  No device names in ES.
 +					_("REBOOT NOW"), [] { Utils::Platform::quitES(Utils::Platform::QuitMode::REBOOT); },
 +					_("LATER"), nullptr));
 +			else
-+				window->pushGui(new GuiMsgBox(window, _("INSTALLATION FAILED") + "\n\n" + result.second));
++				window->pushGui(new GuiMsgBox(window, _("INSTALLATION FAILED OR STOPPED. RUNNING THE INSTALL AGAIN RESUMES IT.") + "\n\n" + result.second));
 +		}));
 +}
 +
-+static void internalInstallConfirm(Window* window, bool copyStorage)
++static void internalInstallConfirm(Window* window, const std::string& roms)
 +{
 +	window->pushGui(new GuiMsgBox(window,
-+		_("LAST CONFIRMATION: ERASE ALL ANDROID USER DATA AND INSTALL ROCKNIX TO THE INTERNAL STORAGE NOW? KEEP THE HANDHELD ON POWER AND DO NOT TURN IT OFF UNTIL IT IS DONE."),
-+		_("INSTALL"), [window, copyStorage] { internalInstallStart(window, copyStorage); },
++		_("LAST CONFIRMATION: ERASE ALL ANDROID USER DATA AND INSTALL ROCKNIX TO THE INTERNAL STORAGE NOW? KEEP THE HANDHELD ON POWER AND DO NOT TURN IT OFF UNTIL IT IS DONE (COPYING GAMES CAN TAKE AN HOUR)."),
++		_("INSTALL"), [window, roms] { internalInstallStart(window, roms); },
 +		_("CANCEL"), nullptr, ICON_WARNING));
 +}
 +
++static std::string internalInstallGiB(long long kib)
++{
++	char buf[32];
++	snprintf(buf, sizeof(buf), "%.1f GB", kib * 1024.0 / 1e9);
++	return buf;
++}
++
++// ROM plan from the hook: "ROMPLAN base|free|total <KiB>", "ROMPLAN sys <name> <KiB>", "ROMPLAN fits yes|no"
++struct InternalRomPlan
++{
++	long long base = 0, free = 0, total = 0;
++	bool fits = false, ok = false;
++	std::vector<std::pair<std::string, long long>> systems;
++};
++
++static void internalInstallChooseSystems(Window* window, std::shared_ptr<InternalRomPlan> plan)
++{
++	auto s = new GuiSettings(window, _("ROMS TO COPY"));
++	auto list = std::make_shared<OptionListComponent<std::string>>(window, _("SYSTEMS"), true);
++	for (auto& sys : plan->systems)
++		list->add(sys.first + " (" + internalInstallGiB(sys.second) + ")", sys.first, false);
++	s->addWithLabel(_("SYSTEMS"), list);
++	s->addEntry(_("INSTALL WITH THE SELECTED SYSTEMS"), false, [window, s, list, plan]
++	{
++		long long sum = plan->base;
++		std::string arg;
++		for (auto& name : list->getSelectedObjects())
++		{
++			for (auto& sys : plan->systems)
++				if (sys.first == name)
++					sum += sys.second;
++			arg += (arg.empty() ? "" : ",") + name;
++		}
++		if (sum > plan->free)
++		{
++			window->pushGui(new GuiMsgBox(window, _("TOO MUCH SELECTED") + ": " + internalInstallGiB(sum) + " / " + internalInstallGiB(plan->free)));
++			return;
++		}
++		if (arg.empty())
++			arg = "none";
++		internalInstallConfirm(window, arg);
++	});
++	window->pushGui(s);
++}
++
++static void internalInstallRoms(Window* window)
++{
++	window->pushGui(new GuiLoading<std::shared_ptr<InternalRomPlan>>(window, _("MEASURING THE GAMES ON THE CARD"),
++		[](IGuiLoadingHandler* gui)
++		{
++			int rc = 1;
++			std::vector<std::string> lines;
++			auto plan = std::make_shared<InternalRomPlan>();
++			internalInstallRun("rom-plan", rc, &lines);
++			for (auto& line : lines)
++			{
++				auto t = Utils::String::split(line, ' ');
++				if (t.size() < 3 || t[0] != "ROMPLAN")
++					continue;
++				if (t[1] == "sys" && t.size() >= 4)
++					plan->systems.push_back(std::make_pair(t[2], atoll(t[3].c_str())));
++				else if (t[1] == "base")
++					plan->base = atoll(t[2].c_str());
++				else if (t[1] == "free")
++					plan->free = atoll(t[2].c_str());
++				else if (t[1] == "total")
++					plan->total = atoll(t[2].c_str());
++				else if (t[1] == "fits")
++					plan->fits = (t[2] == "yes");
++			}
++			plan->ok = (rc == 0 && plan->free > 0);
++			return plan;
++		},
++		[window](std::shared_ptr<InternalRomPlan> plan)
++		{
++			if (!plan->ok)
++			{
++				window->pushGui(new GuiMsgBox(window, _("CANNOT MEASURE THE GAMES. NOTHING WAS CHANGED.")));
++				return;
++			}
++			std::string sizes = _("SETTINGS AND SAVES") + ": " + internalInstallGiB(plan->base) + ", " + _("ROMS") + ": " + internalInstallGiB(plan->total) + ", " + _("INTERNAL STORAGE") + ": " + internalInstallGiB(plan->free);
++			if (plan->systems.empty())
++				internalInstallConfirm(window, "none");
++			else if (plan->fits)
++				window->pushGui(new GuiMsgBox(window,
++					_("COPY THE ROMS FROM THE CARD TO THE INTERNAL STORAGE TOO? THE CARD IS NOT CHANGED.") + "\n\n" + sizes,
++					_("COPY ALL ROMS"), [window] { internalInstallConfirm(window, "all"); },
++					_("LEAVE ROMS ON THE CARD"), [window] { internalInstallConfirm(window, "none"); }));
++			else
++				window->pushGui(new GuiMsgBox(window,
++					_("THE ROMS DO NOT ALL FIT ON THE INTERNAL STORAGE. CHOOSE SYSTEMS TO COPY, OR LEAVE THE ROMS ON THE CARD (THEY SHOW UP WHILE THE CARD IS IN).") + "\n\n" + sizes,
++					_("CHOOSE SYSTEMS"), [window, plan] { internalInstallChooseSystems(window, plan); },
++					_("LEAVE ROMS ON THE CARD"), [window] { internalInstallConfirm(window, "none"); }));
++		}));
++}
++
 +// INSTALL TO INTERNAL STORAGE: read-only checks by the device hook, its warnings,
-+// two confirmations, then the install with live progress.
++// the ROM choice, two confirmations, then the install with live progress.
 +void GuiMenu::openInternalInstall()
 +{
 +	Window* window = mWindow;
@@ -132,24 +236,26 @@ confirmations.  No device names in ES.
 +			}
 +
 +			window->pushGui(new GuiMsgBox(window,
-+				_("INSTALL ROCKNIX TO THE INTERNAL STORAGE?") + "\n\n" +
++				_("INSTALL ROCKNIX TO THE INTERNAL STORAGE? SETTINGS, SAVES AND BIOS FILES ARE COPIED FROM THIS CARD; THE CARD STAYS AS IT IS (YOUR RESCUE CARD).") + "\n\n" +
 +				_("THIS ERASES ALL ANDROID USER DATA ON THE INTERNAL STORAGE: APPS, PHOTOS, ACCOUNTS AND SETTINGS. IT CANNOT BE UNDONE.") + "\n\n" + warns,
-+				_("CONTINUE"), [window]
-+				{
-+					window->pushGui(new GuiMsgBox(window, _("ALSO COPY THIS CARD'S SETTINGS, SAVES AND BIOS FILES TO THE INTERNAL STORAGE? (ROMS STAY ON THE CARD)"),
-+						_("YES"), [window] { internalInstallConfirm(window, true); },
-+						_("NO"), [window] { internalInstallConfirm(window, false); }));
-+				},
++				_("CONTINUE"), [window] { internalInstallRoms(window); },
 +				_("CANCEL"), nullptr, ICON_WARNING));
 +		}));
 +}
 +
-+// FORMAT SD CARD AS ROM CARD: only while running from internal storage.
++// SD card install (the default): nothing to do, the system runs from the card.
++void GuiMenu::openSdCardInstallInfo()
++{
++	mWindow->pushGui(new GuiMsgBox(mWindow,
++		_("ROCKNIX RUNS FROM THIS SD CARD (SD CARD INSTALL, THE DEFAULT). NOTHING IS WRITTEN TO THE INTERNAL STORAGE; ANDROID STAYS AS IT IS. TO MOVE ROCKNIX AND YOUR GAMES TO THE INTERNAL STORAGE, CHOOSE INSTALL TO INTERNAL STORAGE.")));
++}
++
++// USE THIS SD CARD AS ROM STORAGE: only while running from internal storage.
 +void GuiMenu::openRomCardFormat()
 +{
 +	Window* window = mWindow;
 +	window->pushGui(new GuiMsgBox(window,
-+		_("ERASE THE WHOLE SD CARD AND MAKE IT AN EMPTY ROM CARD (EXFAT, LABEL RP4ROMS)? EVERYTHING ON IT IS LOST: ROMS, SAVES AND THE ROCKNIX SYSTEM ON IT (KEEP ANOTHER ROCKNIX CARD FOR RESCUE)."),
++		_("ERASE THE WHOLE SD CARD AND MAKE IT AN EMPTY ROM CARD (EXFAT, LABEL RP4ROMS, READABLE ON A PC)? EVERYTHING ON IT IS LOST, INCLUDING THE ROCKNIX SYSTEM ON IT: IT IS NO LONGER A RESCUE CARD. GAMES THAT ARE ONLY ON THE CARD ARE NOT ERASED: THE FORMAT IS REFUSED."),
 +		_("CONTINUE"), [window]
 +		{
 +			window->pushGui(new GuiMsgBox(window, _("LAST CONFIRMATION: ERASE THE SD CARD NOW?"),
@@ -176,38 +282,42 @@ confirmations.  No device names in ES.
  void GuiMenu::openDmdSettings()
  {
  	auto s = new GuiSettings(mWindow, _("DMD").c_str());
-@@ -3200,6 +3320,24 @@
+@@ -3200,6 +3418,26 @@
  		});
  
  		s->addEntry(_("SYSTEM MANAGEMENT AND RESET"), true, [this] { openResetOptions(); });
 +	}
 +
-+	// install to internal storage (device hook): offered while running from the SD card;
-+	// once running from internal storage, the SD card can become a ROM card
++	// SD card install (the default) or install to internal storage (device hook),
++	// offered while running from the SD card; once running from internal storage,
++	// the SD card can become ROM storage
 +	if (ApiSystem::hasInternalInstall())
 +	{
 +		auto where = ApiSystem::executeScriptLegacy(ApiSystem::INTERNAL_INSTALL_HOOK + " where");
 +		std::string running = where.size() ? where.back() : "";
 +		if (running == "sd")
 +		{
-+			s->addGroup(_("INTERNAL STORAGE"));
++			s->addGroup(_("INSTALLATION"));
++			s->addEntry(_("SD CARD INSTALL (IN USE, DEFAULT)"), false, [this] { openSdCardInstallInfo(); });
 +			s->addEntry(_("INSTALL TO INTERNAL STORAGE"), true, [this] { openInternalInstall(); });
 +		}
 +		else if (running == "internal")
 +		{
-+			s->addGroup(_("INTERNAL STORAGE"));
-+			s->addEntry(_("FORMAT SD CARD AS ROM CARD"), true, [this] { openRomCardFormat(); });
++			s->addGroup(_("INSTALLATION"));
++			s->addEntry(_("USE THIS SD CARD AS ROM STORAGE"), true, [this] { openRomCardFormat(); });
 +		}
  	}
  
  	auto pthis = this;
+diff --color -ru a/es-app/src/guis/GuiMenu.h b/es-app/src/guis/GuiMenu.h
 --- a/es-app/src/guis/GuiMenu.h
 +++ b/es-app/src/guis/GuiMenu.h
-@@ -58,6 +58,8 @@
+@@ -58,6 +58,9 @@
          void openSystemInformations();
          void openServicesSettings();
          void openZramSettings();
 +        void openInternalInstall();
++        void openSdCardInstallInfo();
 +        void openRomCardFormat();
          void openMultiScreensSettings();
          void openDmdSettings();
