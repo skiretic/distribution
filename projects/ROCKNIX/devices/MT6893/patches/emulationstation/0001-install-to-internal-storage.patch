@@ -21,8 +21,12 @@ or leave them on the card when they fit; choose systems or leave them on the
 card when they do not), a last confirmation, the install with live progress,
 REBOOT NOW.  Running from internal storage: USE THIS SD CARD AS ROM STORAGE
 with two confirmations.  No device names in ES.
+
+GuiMsgBox: a message too tall for its box used the whole screen, so its
+buttons sat under the help prompts (the install warning with its WARN
+lines); such a box now ends above the help bar.
 ---
-diff --color -ru a/es-app/src/ApiSystem.cpp b/es-app/src/ApiSystem.cpp
+diff -ru a/es-app/src/ApiSystem.cpp b/es-app/src/ApiSystem.cpp
 --- a/es-app/src/ApiSystem.cpp
 +++ b/es-app/src/ApiSystem.cpp
 @@ -2097,6 +2097,13 @@
@@ -39,7 +43,7 @@ diff --color -ru a/es-app/src/ApiSystem.cpp b/es-app/src/ApiSystem.cpp
  std::pair<std::string, int> ApiSystem::executeScriptLegacy(const std::string& command, const std::function<void(const std::string)>& func)
  {
  	std::cout << "ApiSystem::executeScriptLegacy -> " << command << std::endl;
-diff --color -ru a/es-app/src/ApiSystem.h b/es-app/src/ApiSystem.h
+diff -ru a/es-app/src/ApiSystem.h b/es-app/src/ApiSystem.h
 --- a/es-app/src/ApiSystem.h
 +++ b/es-app/src/ApiSystem.h
 @@ -433,6 +433,11 @@
@@ -54,13 +58,15 @@ diff --color -ru a/es-app/src/ApiSystem.h b/es-app/src/ApiSystem.h
  protected:
  	ApiSystem();
  
-diff --color -ru a/es-app/src/guis/GuiMenu.cpp b/es-app/src/guis/GuiMenu.cpp
+diff -ru a/es-app/src/guis/GuiMenu.cpp b/es-app/src/guis/GuiMenu.cpp
 --- a/es-app/src/guis/GuiMenu.cpp
 +++ b/es-app/src/guis/GuiMenu.cpp
-@@ -591,6 +591,224 @@
- 	mWindow->pushGui(s);
- }
+@@ -589,6 +589,224 @@
+ 	});
  
+ 	mWindow->pushGui(s);
++}
++
 +// Runs the internal-install hook; returns its last output line, rc = exit code.
 +static std::string internalInstallRun(const std::string& args, int& rc, std::vector<std::string>* lines,
 +	const std::function<void(const std::string)>& progress = nullptr)
@@ -277,11 +283,9 @@ diff --color -ru a/es-app/src/guis/GuiMenu.cpp b/es-app/src/guis/GuiMenu.cpp
 +				_("CANCEL"), nullptr, ICON_WARNING));
 +		},
 +		_("CANCEL"), nullptr, ICON_WARNING));
-+}
-+
+ }
+ 
  void GuiMenu::openDmdSettings()
- {
- 	auto s = new GuiSettings(mWindow, _("DMD").c_str());
 @@ -3200,6 +3418,26 @@
  		});
  
@@ -309,7 +313,7 @@ diff --color -ru a/es-app/src/guis/GuiMenu.cpp b/es-app/src/guis/GuiMenu.cpp
  	}
  
  	auto pthis = this;
-diff --color -ru a/es-app/src/guis/GuiMenu.h b/es-app/src/guis/GuiMenu.h
+diff -ru a/es-app/src/guis/GuiMenu.h b/es-app/src/guis/GuiMenu.h
 --- a/es-app/src/guis/GuiMenu.h
 +++ b/es-app/src/guis/GuiMenu.h
 @@ -58,6 +58,9 @@
@@ -322,3 +326,36 @@ diff --color -ru a/es-app/src/guis/GuiMenu.h b/es-app/src/guis/GuiMenu.h
          void openMultiScreensSettings();
          void openDmdSettings();
          void openDeveloperSettings();
+diff -ru a/es-core/src/guis/GuiMsgBox.cpp b/es-core/src/guis/GuiMsgBox.cpp
+--- a/es-core/src/guis/GuiMsgBox.cpp
++++ b/es-core/src/guis/GuiMsgBox.cpp
+@@ -141,17 +141,25 @@
+ 	
+ 	float msgHeight = Math::max(Font::get(FONT_SIZE_LARGE)->getHeight(), mMsg->getSize().y()*1.225f);
+ 	
+-	if (msgHeight + mButtonGrid->getSize().y() > Renderer::getScreenHeight())
++	// a box taller than this would reach the help bar (HelpStyle: y = 0.9515 of
++	// the screen) and its buttons would be drawn under the help prompts
++	const float maxHeight = Renderer::getScreenHeight() * 0.88f;
++
++	if (msgHeight + mButtonGrid->getSize().y() > maxHeight)
+ 	{
+-		setSize(Renderer::getScreenWidth(), Renderer::getScreenHeight());
++		// long text: use the full screen width (fewer lines), stop above the help bar
++		setSize(Renderer::getScreenWidth(), maxHeight);
+ 		if (mImage != nullptr)
+ 			mMsg->setSize(Renderer::getScreenWidth() - mImage->getSize().x() - 4* HORIZONTAL_PADDING_PX, 0);
++		setPosition(0, Renderer::getScreenHeight() * 0.04f);
+ 	}
+ 	else
++	{
+ 		setSize(width + HORIZONTAL_PADDING_PX*2, msgHeight + mButtonGrid->getSize().y());
+ 
+-	// center for good measure
+-	setPosition((Renderer::getScreenWidth() - mSize.x()) / 2.0f, (Renderer::getScreenHeight() - mSize.y()) / 2.0f);
++		// center for good measure
++		setPosition((Renderer::getScreenWidth() - mSize.x()) / 2.0f, (Renderer::getScreenHeight() - mSize.y()) / 2.0f);
++	}
+ 
+ 	addChild(&mBackground);
+ 	addChild(&mGrid);
