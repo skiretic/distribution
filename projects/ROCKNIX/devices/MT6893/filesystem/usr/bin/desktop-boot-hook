@@ -1,0 +1,57 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+# Retroid Pocket 4 Pro: EmulationStation's REBOOT TO DESKTOP (ES patch
+# 0002-reboot-to-desktop).  The desktop (Fedora LXQt) is the ext4 image
+# /storage/desktop/rootfs.img; the initramfs boots it once when the flag
+# /storage/.boot-desktop exists and deletes the flag first (device.init,
+# device_select_root), so the start after a desktop boot is ROCKNIX again.
+#   check  read-only: can the desktop start?  exit 0 = yes; otherwise the
+#          lines say why not
+#   arm    write the flag (ES reboots afterwards)
+#   disarm remove the flag
+IMG=/storage/desktop/rootfs.img
+FLAG=/storage/.boot-desktop
+KVER=$(uname -r)
+
+check() {
+  ok=0
+  if [ ! -f "${IMG}" ]; then
+    echo "No desktop installed (${IMG} is missing)."
+    return 1
+  fi
+  # ext4 superblock magic 0xEF53 at byte 1080
+  if [ "$(dd if="${IMG}" bs=1 skip=1080 count=2 2>/dev/null | od -An -tx1 | tr -d ' \n')" != "53ef" ]; then
+    echo "${IMG} is not an ext4 file system."
+    ok=1
+  fi
+  if grep -q " ${IMG} " /proc/mounts || losetup -a 2>/dev/null | grep -q "${IMG}"; then
+    echo "${IMG} is in use (mounted or attached)."
+    ok=1
+  fi
+  if [ ! -d "/usr/lib/kernel-overlays/base/lib/modules/${KVER}" ]; then
+    echo "This system has no kernel modules for ${KVER}."
+    ok=1
+  fi
+  if [ ! -e /storage/.config/firmware/WIFI_RAM_CODE_soc3_0_1a_1.bin ]; then
+    echo "Note: no imported Wi-Fi firmware; the desktop will start without Wi-Fi/Bluetooth."
+  fi
+  return ${ok}
+}
+
+case "$1" in
+  check)
+    check
+    ;;
+  arm)
+    check >/dev/null || { check; exit 1; }
+    : >"${FLAG}" && sync && [ -e "${FLAG}" ] || { echo "Cannot write ${FLAG}."; exit 1; }
+    echo "The next start boots the desktop (once)."
+    ;;
+  disarm)
+    rm -f "${FLAG}" && sync
+    ;;
+  *)
+    echo "Usage: $0 check|arm|disarm" >&2
+    exit 2
+    ;;
+esac
