@@ -16,9 +16,61 @@ function unmount() {
   umount -f "${1}" 2>/dev/null ||:
 }
 
+### Per-system merge (system.merged.mode=persystem): /storage/roms is the
+### internal games-internal/roms, and each system folder that holds games only
+### on the card is bind mounted over its (empty) internal folder.  Works with
+### any card filesystem; overlayfs (merged.storage=1) refuses exFAT/FAT layers.
+### A card that is a ROCKNIX STORAGE partition keeps its games in
+### games-internal/roms, so that folder is used when the card has no roms/ games.
+function ms_has_games() {
+  [ -n "$(find "${1}" -mindepth 1 -maxdepth 1 ! -name '.*' ! -name 'gamelist.xml' ! -name 'images' ! -name 'videos' ! -name 'manuals' 2>/dev/null | head -n 1)" ]
+}
+
+function start_ps() {
+  local CARD_ROMS="/storage/games-external/roms" SYS NAME
+  if [ -d "/storage/games-external/games-internal/roms" ] && \
+     ! ms_has_games_any "${CARD_ROMS}"
+  then
+    CARD_ROMS="/storage/games-external/games-internal/roms"
+  fi
+  mkdir -p /storage/games-internal/roms
+  log $0 "Per-system merge: /storage/games-internal/roms on ${MS_PATH}, card games from ${CARD_ROMS}."
+  mount --bind /storage/games-internal/roms ${MS_PATH}
+  for SYS in "${CARD_ROMS}"/*/
+  do
+    [ -d "${SYS}" ] || continue
+    NAME=$(basename "${SYS}")
+    ms_has_games "${SYS}" || continue
+    if ms_has_games "${MS_PATH}/${NAME}"
+    then
+      log $0 "Per-system merge: ${NAME} has games on internal storage and on the card, internal is used."
+      continue
+    fi
+    mkdir -p "${MS_PATH}/${NAME}"
+    log $0 "Per-system merge: ${NAME} from the card."
+    mount --bind "${SYS}" "${MS_PATH}/${NAME}"
+  done
+}
+
+function ms_has_games_any() {
+  local SYS
+  for SYS in "${1}"/*/
+  do
+    [ -d "${SYS}" ] && ms_has_games "${SYS}" && return 0
+  done
+  return 1
+}
+
 function start_ms() {
   ### Entrypoint will be either games card found (external), or not found (internal).
   MOUNT_PATH="/storage/games-${1}"
+
+  if [ "${1}" = "external" ] && \
+     [ "$(get_setting system.merged.mode)" = "persystem" ]
+  then
+    start_ps
+    return
+  fi
 
   MS_DEVICE=$(get_setting system.merged.device)
   ### If the merge target isn't defined and we have an external microsd, we should use the external card by default.
@@ -237,6 +289,11 @@ function find_games() {
 load_modules
 
 ### Unmount any existing storage before beginning operations.
+### (per-system merge mounts below /storage/roms first, deepest first)
+for SUB in $(awk '$2 ~ "^/storage/roms/" { print $2 }' /proc/mounts | sort -r)
+do
+  unmount "${SUB}"
+done
 unmount /storage/games-external
 unmount /storage/roms
 
