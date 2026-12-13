@@ -762,6 +762,13 @@ card_only() {
   rm -f "${MNT}/.c-card" "${MNT}/.c-int"
 }
 
+card_ro_umount() {
+  local d m
+  [ -f "${MNT}/.cardro" ] || return 0
+  while read -r d m; do umount "${m}" 2>/dev/null; rmdir "${m}" 2>/dev/null; done <"${MNT}/.cardro"
+  rm -f "${MNT}/.cardro"
+}
+
 format_card() {
   local discard=$1 src card cs sz st sys m dir r
   FAILED=0
@@ -778,9 +785,18 @@ format_card() {
       ${DEV}/${card}*) echo "RESULT: FAILED: ${m} is on the SD card: not touching it"; return 1 ;;
     esac
   done
-  # ROMs that exist only on the card would be lost
+  # ROMs that exist only on the card would be lost.  Card partitions that are
+  # not mounted anywhere are mounted read-only for this check.
   r=
-  for cs in $(awk -v d="${DEV}/${card}" 'index($1, d) == 1 { print $2 }' "${CARD_MOUNTS}"); do
+  mkdir -p "${MNT}/cardchk"
+  for cs in "${DEV}/${card}"p*; do
+    [ -b "${cs}" ] || continue
+    awk -v d="${cs}" '$1 == d { f = 1 } END { exit !f }' "${CARD_MOUNTS}" && continue
+    m="${MNT}/cardchk/${cs##*/}"; mkdir -p "${m}"
+    mount -o ro "${cs}" "${m}" 2>/dev/null && echo "${cs} ${m}" >>"${MNT}/.cardro" || rmdir "${m}"
+  done
+  for cs in $(awk -v d="${DEV}/${card}" 'index($1, d) == 1 { print $2 }' "${CARD_MOUNTS}") \
+            $(awk '{ print $2 }' "${MNT}/.cardro" 2>/dev/null); do
     for dir in "${cs}/roms" "${cs}/games-internal/roms"; do
       [ -d "${dir}" ] || continue
       r=$(card_only "${dir}" "${STORAGE}/games-internal/roms")
@@ -790,10 +806,12 @@ format_card() {
       else
         echo "FAIL  ${r% *} ROM files ($(( ${r#* } / 1024 )) MiB) in ${dir} are not on internal storage"
         echo "RESULT: FAILED: the SD card holds games that are not on internal storage; copy them first (or pass --discard-card-roms). Nothing was changed."
+        card_ro_umount
         return 1
       fi
     done
   done
+  card_ro_umount
   # unmount the card (games-external, per-system merge mounts, roms)
   for m in $(awk '$2 ~ "^/storage/roms/" { print $2 }' /proc/mounts | sort -r); do umount "${m}" 2>/dev/null; done
   for cs in $(awk -v d="${DEV}/${card}" 'index($1, d) == 1 { print $2 }' /proc/mounts | sort -r); do
