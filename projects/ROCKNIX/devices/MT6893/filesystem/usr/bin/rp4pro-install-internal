@@ -678,7 +678,8 @@ install_internal() {
   fi
 
   step "copying KERNEL and SYSTEM to p1"
-  for p in KERNEL KERNEL.md5 SYSTEM.md5 dtbs rp4pro; do
+  rm -f "${MNT}/p1/KERNEL.md5" "${MNT}/p1/SYSTEM.md5"
+  for p in KERNEL dtbs rp4pro; do
     [ -e "${FLASH}/${p}" ] || continue
     rm -rf "${MNT}/p1/${p}"
     cp -a "${FLASH}/${p}" "${MNT}/p1/" 2>>"${LOG}" || die "copying ${p} failed"
@@ -688,12 +689,16 @@ install_internal() {
   testpoint system-tmp
   [ "$(sha <"${FLASH}/KERNEL")" = "$(sha <"${MNT}/p1/KERNEL")" ] || die "KERNEL on p1 differs from the card's"
   [ "$(sha <"${FLASH}/SYSTEM")" = "$(sha <"${MNT}/p1/SYSTEM.tmp")" ] || die "SYSTEM on p1 differs from the card's"
+  # fresh md5s of the copied files in ROCKNIX's format (the card's may be stale)
+  echo "$(md5sum <"${MNT}/p1/KERNEL" | cut -c1-32)  target/KERNEL" >"${MNT}/p1/KERNEL.md5" &&
+    echo "$(md5sum <"${MNT}/p1/SYSTEM.tmp" | cut -c1-32)  target/SYSTEM" >"${MNT}/p1/SYSTEM.md5" ||
+    die "writing KERNEL.md5/SYSTEM.md5 failed"
   mv "${MNT}/p1/SYSTEM.tmp" "${MNT}/p1/SYSTEM" || die "cannot rename SYSTEM"
   printf 'phase=done\nstarted=%s\nroms=%s\nstorage=%s\n' "${t}" "${roms}" "${storage}" >"${MNT}/p2/${STATEDIR}/state"
   sync
   umount "${MNT}/p1" || die "cannot unmount p1"
   umount "${MNT}/p2" || die "cannot unmount p2"
-  ok "KERNEL, SYSTEM (sha256 equal), dtbs, rp4pro"
+  ok "KERNEL, SYSTEM (sha256 equal), fresh md5s, dtbs, rp4pro"
 
   step "checking both filesystems (e2fsck -fn)"
   e2fsck -fn "${LOOP}p1" >>"${LOG}" 2>&1 || die "e2fsck p1 reports problems"

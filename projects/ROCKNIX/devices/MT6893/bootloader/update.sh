@@ -14,7 +14,9 @@
 # rp4pro/boot-rocknix.img, so that file is byte-identical to the build's
 # -boot_a.img and to what boot_a holds (the internal installer writes it to
 # boot_a).  Only an update without BOOT_A (same kernel) rebuilds the file here
-# (built without sha1sum, its header id is zero).  Under an older
+# (built without sha1sum, its header id is zero).  KERNEL.md5 / SYSTEM.md5 on
+# /flash are written fresh from the KERNEL / SYSTEM now there (ROCKNIX format,
+# "<md5>  target/KERNEL"; the initramfs copies only KERNEL and SYSTEM).  Under an older
 # initramfs (RP4PRO_BOOT_A unset: e.g. ROCKNIX 36b applying this update) boot_a
 # was NOT written: it says so loudly; flash boot_a over USB before the next
 # boot, or the old kernel boots this SYSTEM without its modules.
@@ -51,6 +53,15 @@ if [ -d $SYSTEM_ROOT/usr/share/bootloader/dtbs ]; then
   mkdir -p $BOOT_ROOT/dtbs
   cp -f $SYSTEM_ROOT/usr/share/bootloader/dtbs/* $BOOT_ROOT/dtbs
 fi
+
+# fresh md5s of what /flash holds now (ROCKNIX's format)
+for f in KERNEL SYSTEM; do
+  if [ -f $BOOT_ROOT/$f ]; then
+    echo "$(md5sum <$BOOT_ROOT/$f | cut -c1-32)  target/$f" > $BOOT_ROOT/$f.md5.tmp &&
+      mv -f $BOOT_ROOT/$f.md5.tmp $BOOT_ROOT/$f.md5 &&
+      echo "rp4pro: $f.md5 written ($(cut -c1-32 $BOOT_ROOT/$f.md5))" >> $LOG
+  fi
+done
 
 NEWIMG=$(update_boot_a)
 if [ -n "$NEWIMG" ]; then
