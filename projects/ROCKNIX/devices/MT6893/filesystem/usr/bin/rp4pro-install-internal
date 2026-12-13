@@ -10,20 +10,32 @@
 #       preflight, read-only: booted from the SD card, model, userdata and boot_a
 #       by GPT name, the kernel's two write windows equal them, room on the card,
 #       battery or charger, what userdata/boot_a/boot_b hold now.  Exit 0 = ready.
-#   rp4pro-install-internal install --erase-android-userdata [--copy-storage] [--reboot]
+#   rp4pro-install-internal rom-plan
+#       read-only: what /storage and each ROM system need, what internal storage
+#       holds after the install ("ROMPLAN ..." lines, sizes in KiB).
+#   rp4pro-install-internal install --erase-android-userdata [--roms all|none|SYS,SYS,...]
+#                                   [--no-storage] [--restart] [--reboot]
 #       check, then: read-only hash of everything outside the windows + boot_a
-#       backup + GPT copy on the card; nested MBR; mkfs; copy KERNEL/SYSTEM (and
-#       /storage without ROMs if asked); boot_a written through its window only if
-#       it differs from the card's boot image; e2fsck -fn; hash check.
-#   rp4pro-install-internal format-card --erase-sd-card
+#       backup + GPT copy on the card (copied to internal too); nested MBR; mkfs;
+#       copy /storage (settings, saves, BIOS) and the chosen ROM systems (default
+#       all; space checked first; verified by size); KERNEL/SYSTEM last (the
+#       commit: until SYSTEM is on p1 the boot hook keeps booting the card);
+#       boot_a written through its window only if it differs from the card's boot
+#       image; e2fsck -fn; hash check.  An interrupted install is resumed by
+#       running install again (files already copied with the right size are
+#       kept); --restart erases and starts over.
+#   rp4pro-install-internal format-card --erase-sd-card [--discard-card-roms]
 #       booted from internal storage only: the SD card becomes one exFAT
-#       partition RP4ROMS with a roms/ folder per system (EVERYTHING on it is erased).
+#       partition RP4ROMS with a roms/ folder per system (EVERYTHING on it is
+#       erased).  Refused while the card holds ROM files that are not on internal
+#       storage (same path and size), unless --discard-card-roms.
 #   rp4pro-install-internal status | where      (where: sd, internal or unknown)
 #   rp4pro-install-internal [ask]       (on a terminal: asks, two typed confirmations)
 #
 # Output: one line per event ("STEP i/n ...", "OK ...", "WARN ...", "FAIL ..."),
 # last line "RESULT: ..." (EmulationStation shows it).  Log + backups on the card:
-# /storage/rp4pro-install/<time>/.  Exit 0 done, 1 refused/failed, 2 usage.
+# /storage/rp4pro-install/<time>/ (backups also on internal /storage/rp4pro-install/).
+# Exit 0 done, 1 refused/failed, 2 usage.
 #
 # Nothing is written outside userdata and boot_a; the kernel's UFS lock refuses
 # any other write anyway.  Written for busybox ash (no sfdisk on the image: the
@@ -36,6 +48,7 @@ UFS_HOST=${RP4I_UFS_HOST:-11270000.ufshci}
 FLASH=${RP4I_FLASH:-/flash}
 STORAGE=${RP4I_STORAGE:-/storage}
 MOUNTS=${RP4I_MOUNTS:-/proc/mounts}    # what the system runs from (/flash, /storage)
+CARD_MOUNTS=${RP4I_CARD_MOUNTS:-/proc/mounts}   # where the SD card's partitions are mounted
 MODEL=${RP4I_MODEL:-/proc/device-tree/model}
 COMPAT=${RP4I_COMPAT:-/proc/device-tree/compatible}
 POWER=${RP4I_POWER:-${SYSFS}/class/power_supply}
@@ -57,12 +70,18 @@ BATT_MIN=${RP4I_BATT_MIN:-30}
 BATT_MIN_CHG=${RP4I_BATT_MIN_CHG:-15}
 CARD_SPARE=33554432          # bytes on the card beyond the backups
 WAIT=${RP4I_WAIT:-10}
+# room on p2: ext4 metadata (inode tables 1/64, journal, bitmaps), the 1 %
+# reserve (-m 1), plus 1 GiB kept free; the real free space is checked again
+# after mkfs
+FREE_PCT=96
+FREE_KEEP_KIB=${RP4I_FREE_KEEP_KIB:-1048576}
+STATEDIR=rp4pro-install         # on p2: state (resume) + copies of the backups
 MKFS_E=${RP4I_MKFS_E:-nodiscard,lazy_itable_init=0,lazy_journal_init=0}
 
 LOG=
 OUT=
 NSTEP=0
-STEPS=12
+STEPS=13
 
 # ---------------------------------------------------------------- output
 say() {
@@ -78,6 +97,10 @@ step() { NSTEP=$((NSTEP + 1)); say "STEP ${NSTEP}/${STEPS} $*"; }
 die()  { say "FAIL  $*"; say "RESULT: FAILED: $*"; cleanup; exit 1; }
 
 sha() { sha256sum | cut -d' ' -f1; }
+
+# offline tests only: RP4I_TESTPOINT=<name> stops the installer dead there
+# (kill -9: no cleanup, like a power loss)
+testpoint() { [ "${RP4I_TESTPOINT:-}" = "$1" ] && { sync; kill -9 $$; }; return 0; }
 
 # ---------------------------------------------------------------- sysfs helpers
 realdir() { ( cd -P "$1" 2>/dev/null && pwd -P ); }
@@ -197,16 +220,129 @@ img_cmp() {
   [ "${a}" = "${b}" ] && echo same-but-id || echo differs
 }
 
+# ---------------------------------------------------------------- /storage and ROMs
+# top-level /storage entries that are not copied as "storage"
+storage_skip() {
+  case "$1" in
+    roms|games-internal|games-external|.update|.please_resize_me|rp4pro-install|lost+found|.tmp) return 0 ;;
+  esac
+  return 1
+}
+
+# KiB used by $@ (du of the source fs; ext4 -> ext4, close to what the copy needs)
+kib() { du -skc "$@" 2>/dev/null | awk 'END { print $1 + 0 }'; }
+
+storage_kib() {
+  local p t=0
+  for p in "${STORAGE}"/* "${STORAGE}"/.[!.]*; do
+    [ -e "${p}" ] || continue
+    storage_skip "${p##*/}" && continue
+    t=$((t + $(kib "${p}")))
+  done
+  echo ${t}
+}
+
+# ROM systems = folders in /storage/roms holding at least one file
+rom_systems() {
+  local d
+  for d in "${STORAGE}"/roms/*/; do
+    [ -d "${d}" ] || continue
+    d=${d%/}
+    [ -n "$(find "${d}/" -type f 2>/dev/null | head -n 1)" ] && echo "${d##*/}"
+  done
+  return 0
+}
+
+# p2 KiB available after mkfs, estimated before anything is written
+free_est_kib() { echo $(( P2_SECTORS / 2 / 100 * FREE_PCT - FREE_KEEP_KIB )); }
+
+# lines of file $1 that are not in file $2 (no comm in the image's busybox)
+only_in() { awk 'NR == FNR { d[$0] = 1; next } !($0 in d)' "$2" "$1"; }
+
+# "size path" of every file and symlink below $1, sorted
+manifest() { ( cd "$1" && find . \( -type f -o -type l \) -exec stat -c '%s %n' {} + 2>/dev/null | sort ); }
+
+# copy tree $1 to $2 (created); files already there with the same size are
+# kept (resume).  Then verify by size; files that differ are copied once more.
+# Prints the number of files that still differ (0 = verified).
+copy_tree() {
+  local src=$1 dst=$2 f n=0
+  if [ ! -e "${dst}" ]; then
+    mkdir -p "${dst%/*}" && cp -a "${src}" "${dst}" 2>>"${LOG:-/dev/null}"
+  else
+    ( cd "${src}" && find . -mindepth 1 -type d ) | while IFS= read -r f; do
+      [ -d "${dst}/${f}" ] || mkdir -p "${dst}/${f}"
+    done
+    ( cd "${src}" && find . \( -type f -o -type l \) ) | while IFS= read -r f; do
+      if [ -L "${src}/${f}" ]; then
+        [ -L "${dst}/${f}" ] && [ "$(readlink "${dst}/${f}")" = "$(readlink "${src}/${f}")" ] && continue
+        rm -f "${dst}/${f}"
+      elif [ -f "${dst}/${f}" ] && [ ! -L "${dst}/${f}" ] &&
+           [ "$(stat -c %s "${dst}/${f}")" = "$(stat -c %s "${src}/${f}")" ]; then
+        continue
+      fi
+      cp -a "${src}/${f}" "${dst}/${f}" 2>>"${LOG:-/dev/null}"
+    done
+  fi
+  for f in 1 2; do
+    manifest "${src}" >"${MNT}/.m-src"; manifest "${dst}" >"${MNT}/.m-dst"
+    # files of the source that are missing or have another size on dst
+    n=$(only_in "${MNT}/.m-src" "${MNT}/.m-dst" | wc -l | tr -d ' ')
+    [ "${n}" = 0 ] && break
+    [ ${f} = 2 ] && break
+    only_in "${MNT}/.m-src" "${MNT}/.m-dst" | cut -d' ' -f2- | while IFS= read -r p; do
+      mkdir -p "${dst}/${p%/*}"; rm -f "${dst}/${p}"; cp -a "${src}/${p}" "${dst}/${p}" 2>>"${LOG:-/dev/null}"
+    done
+  done
+  rm -f "${MNT}/.m-src" "${MNT}/.m-dst"
+  echo "${n}"
+}
+
+# key=value in a ROCKNIX system.cfg $1 (only if it exists)
+cfg_set() {
+  [ -f "$1" ] || return 1
+  if grep -q "^$2=" "$1"; then sed -i "s|^$2=.*|$2=$3|" "$1"; else echo "$2=$3" >>"$1"; fi
+}
+# the same in the copied /storage on p2
+p2_setting() { cfg_set "${MNT}/p2/.config/system/configs/system.cfg" "$1" "$2"; }
+
 LOOP=
 cleanup() {
   local m
-  for m in "${MNT}/p1" "${MNT}/p2" "${MNT}/card"; do
+  for m in "${MNT}/p1" "${MNT}/p2" "${MNT}/card" "${MNT}/probe1" "${MNT}/probe2"; do
     grep -q " ${m} " /proc/mounts 2>/dev/null && umount "${m}" 2>/dev/null
   done
   [ -n "${LOOP}" ] && losetup -d "${LOOP}" 2>/dev/null
   LOOP=
   [ -n "${BA:-}" ] && [ -b "${DEV}/${BA}" ] && blockdev --setro "${DEV}/${BA}" 2>/dev/null
   return 0
+}
+
+# read-only look into an installed userdata: interrupted = p2 has our state
+# file with phase=copying and p1 has no SYSTEM yet.  Sets PARTIAL_INFO.
+probe_partial() {
+  local l p rc=1
+  PARTIAL_INFO=
+  [ -z "${RP4I_NO_PROBE:-}" ] || return 1
+  l=$(losetup -f 2>/dev/null) && losetup -r -P "${l}" "${DEV}/${UD}" 2>/dev/null || return 1
+  p=0
+  while [ ! -b "${l}p2" ] && [ ${p} -lt $((WAIT * 10)) ]; do usleep 100000 2>/dev/null || sleep 1; p=$((p + 1)); done
+  mkdir -p "${MNT}/probe1" "${MNT}/probe2"
+  if mount -t ext4 -o ro,noload "${l}p2" "${MNT}/probe2" 2>/dev/null; then
+    if grep -q '^phase=copying' "${MNT}/probe2/${STATEDIR}/state" 2>/dev/null; then
+      if mount -t ext4 -o ro,noload "${l}p1" "${MNT}/probe1" 2>/dev/null; then
+        [ -s "${MNT}/probe1/SYSTEM" ] || rc=0
+        umount "${MNT}/probe1"
+      else
+        rc=0
+      fi
+      PARTIAL_INFO=$(grep '^started=' "${MNT}/probe2/${STATEDIR}/state" | cut -d= -f2)
+      PARTIAL_INFO="started ${PARTIAL_INFO:-?}"
+    fi
+    umount "${MNT}/probe2"
+  fi
+  losetup -d "${l}" 2>/dev/null
+  return ${rc}
 }
 
 # ---------------------------------------------------------------- preflight
@@ -282,7 +418,12 @@ check() {
     mbr "${UD_SIZE}" "${MNT}/.mbr"
     if [ "$(head_sha "${DEV}/${UD}" 512)" = "$(sha <"${MNT}/.mbr")" ]; then
       STATE=rocknix
-      warn "internal storage already holds a ROCKNIX install: installing again ERASES its /storage (saves, settings)"
+      probe_partial && STATE=partial
+      if [ "${STATE}" = partial ]; then
+        warn "internal storage holds an interrupted install (${PARTIAL_INFO}): installing again RESUMES it (files already copied are kept; use --restart to start over)"
+      else
+        warn "internal storage already holds a ROCKNIX install: installing again ERASES its /storage (saves, settings)"
+      fi
     fi
     rm -f "${MNT}/.mbr"
   fi
@@ -348,18 +489,41 @@ check() {
 
 # ---------------------------------------------------------------- install
 install_internal() {
-  local copy=$1 t ba_sha before p rc same
+  local roms=$1 storage=$2 restart=$3 t ba_sha before p rc same resume=no list sys need avail n bad
 
   mkdir -p "${MNT}" || { echo "RESULT: FAILED: cannot create ${MNT}"; exit 1; }
   t=$(date +%Y%m%d-%H%M%S)
   OUT=${OUTBASE}/${t}
   mkdir -p "${OUT}" || { echo "RESULT: FAILED: cannot write to ${OUTBASE} on the SD card"; exit 1; }
   LOG=${OUT}/install.log
-  say "rp4pro-install-internal: install, $(date), kernel ${UNAME_R}, copy storage: ${copy}"
+  say "rp4pro-install-internal: install, $(date), kernel ${UNAME_R}, storage: ${storage}, roms: ${roms}, restart: ${restart}"
 
   step "checking the handheld (read-only)"
   check || die "checks failed, nothing written (log ${LOG})"
   [ -n "${IMG_SIZE}" ] || die "no usable boot image on the card"
+  [ "${STATE}" = partial ] && [ "${restart}" = no ] && resume=yes
+  [ ${resume} = yes ] && info "resuming the interrupted install (${PARTIAL_INFO}): no new partition table or format"
+
+  # which ROM systems, and do they fit (estimate for a fresh p2)
+  case "${roms}" in
+    all) list=$(rom_systems) ;;
+    none) list= ;;
+    *)
+      list=$(echo "${roms}" | tr ',' '\n')
+      for sys in ${list}; do
+        case "${sys}" in
+          *[!A-Za-z0-9._+-]*|.*) die "--roms: '${sys}' is not a system folder name" ;;
+        esac
+        [ -d "${STORAGE}/roms/${sys}" ] || die "--roms: no folder ${STORAGE}/roms/${sys}"
+      done ;;
+  esac
+  need=0
+  [ "${storage}" = yes ] && need=$(storage_kib)
+  for sys in ${list}; do need=$((need + $(kib "${STORAGE}/roms/${sys}"))); done
+  avail=$(free_est_kib)
+  [ "${need}" -le "${avail}" ] ||
+    die "the chosen data needs $((need / 1048576)) GiB, internal storage has about $((avail / 1048576)) GiB: choose fewer ROM systems (--roms) or none; nothing written"
+  ok "space: $((need / 1024)) MiB to copy ($(echo ${list} | wc -w | tr -d ' ') ROM systems), about $((avail / 1024)) MiB available"
 
   step "fingerprint of everything outside userdata and boot_a (read-only, takes a minute)"
   WINDOW_PART=${UD_LABEL} "${OUTSIDE_HASH}" --baseline "${OUT}/outside-before.txt" >>"${LOG}" 2>&1 ||
@@ -394,12 +558,17 @@ install_internal() {
 
   step "partition table inside userdata (Android user data is erased from here on)"
   mbr "${UD_SIZE}" "${MNT}/.mbr"
-  { cat "${MNT}/.mbr"; dd if=/dev/zero bs=512 count=2047 2>/dev/null; } >"${MNT}/.head"
-  dd if="${MNT}/.head" of="${DEV}/${UD}" bs=1048576 count=1 conv=fsync 2>>"${LOG}" || die "writing the partition table failed"
-  blockdev --flushbufs "${DEV}/${UD}" 2>/dev/null
-  [ "$(head_sha "${DEV}/${UD}" 512)" = "$(sha <"${MNT}/.mbr")" ] || die "partition table does not read back equal"
-  rm -f "${MNT}/.head"
-  ok "MBR $(sha <"${MNT}/.mbr" | cut -c1-16) written, rest of the first MiB zeroed"
+  if [ ${resume} = yes ]; then
+    [ "$(head_sha "${DEV}/${UD}" 512)" = "$(sha <"${MNT}/.mbr")" ] || die "resume: the partition table is not ours any more"
+    ok "resume: partition table already there"
+  else
+    { cat "${MNT}/.mbr"; dd if=/dev/zero bs=512 count=2047 2>/dev/null; } >"${MNT}/.head"
+    dd if="${MNT}/.head" of="${DEV}/${UD}" bs=1048576 count=1 conv=fsync 2>>"${LOG}" || die "writing the partition table failed"
+    blockdev --flushbufs "${DEV}/${UD}" 2>/dev/null
+    [ "$(head_sha "${DEV}/${UD}" 512)" = "$(sha <"${MNT}/.mbr")" ] || die "partition table does not read back equal"
+    rm -f "${MNT}/.head"
+    ok "MBR $(sha <"${MNT}/.mbr" | cut -c1-16) written, rest of the first MiB zeroed"
+  fi
 
   step "attaching userdata (loop device, 512-byte sectors)"
   LOOP=$(losetup -f) && losetup -P "${LOOP}" "${DEV}/${UD}" || { LOOP=; die "cannot attach a loop device to ${UD}"; }
@@ -410,44 +579,101 @@ install_internal() {
     "${P1_START} ${P1_SECTORS} ${P2_START} ${P2_SECTORS}" ] || die "${LOOP} p1/p2 geometry differs from the table just written"
   ok "${LOOP}p1 ${P1_START}+${P1_SECTORS}, ${LOOP}p2 ${P2_START}+${P2_SECTORS}"
 
-  step "formatting p1 RP4FLASH and p2 RP4STORAGE (ext4)"
-  mkfs.ext4 -F -q -L RP4FLASH -E "${MKFS_E}" "${LOOP}p1" >>"${LOG}" 2>&1 ||
-    die "mkfs.ext4 p1 failed"
-  mkfs.ext4 -F -q -L RP4STORAGE -m 1 -E "${MKFS_E}" "${LOOP}p2" >>"${LOG}" 2>&1 ||
-    die "mkfs.ext4 p2 failed"
-  ok "formatted"
+  if [ ${resume} = yes ]; then
+    step "checking the file systems of the interrupted install (e2fsck -fy)"
+    for p in 1 2; do
+      e2fsck -fy "${LOOP}p${p}" >>"${LOG}" 2>&1
+      rc=$?
+      [ ${rc} -le 1 ] || die "e2fsck p${p} returned ${rc}: run install --restart"
+    done
+    [ "$(blkid -s LABEL -o value "${LOOP}p1" 2>/dev/null) $(blkid -s LABEL -o value "${LOOP}p2" 2>/dev/null)" = "RP4FLASH RP4STORAGE" ] ||
+      die "resume: p1/p2 labels are not RP4FLASH/RP4STORAGE: run install --restart"
+    ok "p1 and p2 clean, labels RP4FLASH/RP4STORAGE"
+  else
+    step "formatting p1 RP4FLASH and p2 RP4STORAGE (ext4)"
+    mkfs.ext4 -F -q -L RP4FLASH -E "${MKFS_E}" "${LOOP}p1" >>"${LOG}" 2>&1 ||
+      die "mkfs.ext4 p1 failed"
+    mkfs.ext4 -F -q -L RP4STORAGE -m 1 -E "${MKFS_E}" "${LOOP}p2" >>"${LOG}" 2>&1 ||
+      die "mkfs.ext4 p2 failed"
+    ok "formatted"
+  fi
 
-  step "copying KERNEL and SYSTEM to p1"
-  mkdir -p "${MNT}/p1" && mount -t ext4 "${LOOP}p1" "${MNT}/p1" || die "cannot mount p1"
-  for p in KERNEL KERNEL.md5 SYSTEM SYSTEM.md5 dtbs rp4pro; do
-    [ -e "${FLASH}/${p}" ] || continue
-    cp -a "${FLASH}/${p}" "${MNT}/p1/" 2>>"${LOG}" || die "copying ${p} failed"
-  done
+  mkdir -p "${MNT}/p1" "${MNT}/p2"
+  mount -t ext4 "${LOOP}p2" "${MNT}/p2" || die "cannot mount p2"
+  mount -t ext4 "${LOOP}p1" "${MNT}/p1" || die "cannot mount p1"
+  # no SYSTEM on p1 until the copy is complete: the boot hook keeps booting the card
+  rm -f "${MNT}/p1/SYSTEM" "${MNT}/p1/SYSTEM.tmp"
+  mkdir -p "${MNT}/p2/${STATEDIR}"
+  printf 'phase=copying\nstarted=%s\nroms=%s\nstorage=%s\n' "${t}" "${roms}" "${storage}" >"${MNT}/p2/${STATEDIR}/state"
   sync
-  for p in KERNEL SYSTEM; do
-    [ "$(sha <"${FLASH}/${p}")" = "$(sha <"${MNT}/p1/${p}")" ] || die "${p} on p1 differs from the card's"
-  done
-  umount "${MNT}/p1" || die "cannot unmount p1"
-  ok "KERNEL, SYSTEM (sha256 equal), dtbs, rp4pro"
+  # backups on internal storage too (the way back does not depend on the card)
+  mkdir -p "${MNT}/p2/${STATEDIR}/${t}"
+  cp "${OUT}"/boot_a.img* "${OUT}"/gpt.sha256 "${OUT}"/gpt-*.bin "${OUT}"/partitions.txt "${MNT}/p2/${STATEDIR}/${t}/" 2>>"${LOG}" &&
+    { [ ! -e "${OUT}/boot_b.img" ] || cp "${OUT}/boot_b.img" "${MNT}/p2/${STATEDIR}/${t}/"; } ||
+    die "cannot copy the backups to internal storage"
 
-  step "copying /storage (settings, saves, BIOS; not ROMs)"
-  mkdir -p "${MNT}/p2" && mount -t ext4 "${LOOP}p2" "${MNT}/p2" || die "cannot mount p2"
-  if [ "${copy}" = yes ]; then
-    rc=0
+  # real room now (resume: what is used counts as available, it is replaced or kept)
+  avail=$(df -k "${MNT}/p2" | awk 'NR > 1 && /%/ { print $(NF - 3) + $(NF - 2) }')
+  avail=$((avail - FREE_KEEP_KIB))
+  [ "${need}" -le "${avail}" ] || {
+    warn "internal storage has $((avail / 1024)) MiB for $((need / 1024)) MiB: the ROMs stay on the card"
+    list=; roms=none
+  }
+
+  step "copying /storage (settings, saves, BIOS)"
+  if [ "${storage}" = yes ]; then
+    bad=0
     for p in "${STORAGE}"/* "${STORAGE}"/.[!.]*; do
       [ -e "${p}" ] || continue
-      case "${p##*/}" in
-        roms|games-internal|games-external|.update|.please_resize_me|rp4pro-install|lost+found) continue ;;
-      esac
-      cp -a "${p}" "${MNT}/p2/" 2>>"${LOG}" || rc=1
+      storage_skip "${p##*/}" && continue
+      n=$(copy_tree "${p}" "${MNT}/p2/${p##*/}")
+      [ "${n}" = 0 ] || { bad=$((bad + n)); echo "storage ${p##*/}: ${n} files differ after the copy" >>"${LOG}"; }
     done
     sync
-    [ ${rc} = 0 ] || warn "some files in ${STORAGE} could not be copied (see the log)"
+    # files that changed while copying (logs, ES settings) are not an error
+    [ ${bad} = 0 ] || warn "${bad} files in ${STORAGE} changed while being copied (live files; see the log)"
     ok "copied: $(du -sk "${MNT}/p2" | cut -f1) KiB"
+    # card games show up per system next to the internal ones (automount)
+    p2_setting system.merged.mode persystem || warn "no system.cfg copied: per-system ROM merge not set"
   else
     ok "not asked: internal /storage starts empty (ROCKNIX sets it up at first boot)"
   fi
+  mkdir -p "${MNT}/p2/roms" "${MNT}/p2/games-internal/roms" "${MNT}/p2/games-external"
+
+  step "copying ROMs: $(echo ${list} | wc -w | tr -d ' ') systems"
+  n=0; bad=
+  for sys in ${list}; do
+    n=$((n + 1))
+    say "INFO  ROMs ${n}/$(echo ${list} | wc -w | tr -d ' '): ${sys} ($(( $(kib "${STORAGE}/roms/${sys}") / 1024 )) MiB)"
+    p=$(copy_tree "${STORAGE}/roms/${sys}" "${MNT}/p2/games-internal/roms/${sys}")
+    [ "${p}" = 0 ] || bad="${bad} ${sys}(${p})"
+    testpoint "rom${n}"
+  done
+  sync
+  [ -z "${bad}" ] || die "ROM copy: files differ in size after two tries:${bad}. Run install again to resume."
+  if [ -n "${list}" ]; then
+    ok "ROMs copied and verified by size"
+  else
+    ok "no ROMs copied: they stay on the SD card (shown per system while the card is in)"
+  fi
+
+  step "copying KERNEL and SYSTEM to p1"
+  for p in KERNEL KERNEL.md5 SYSTEM.md5 dtbs rp4pro; do
+    [ -e "${FLASH}/${p}" ] || continue
+    rm -rf "${MNT}/p1/${p}"
+    cp -a "${FLASH}/${p}" "${MNT}/p1/" 2>>"${LOG}" || die "copying ${p} failed"
+  done
+  cp -a "${FLASH}/SYSTEM" "${MNT}/p1/SYSTEM.tmp" 2>>"${LOG}" || die "copying SYSTEM failed"
+  sync
+  testpoint system-tmp
+  [ "$(sha <"${FLASH}/KERNEL")" = "$(sha <"${MNT}/p1/KERNEL")" ] || die "KERNEL on p1 differs from the card's"
+  [ "$(sha <"${FLASH}/SYSTEM")" = "$(sha <"${MNT}/p1/SYSTEM.tmp")" ] || die "SYSTEM on p1 differs from the card's"
+  mv "${MNT}/p1/SYSTEM.tmp" "${MNT}/p1/SYSTEM" || die "cannot rename SYSTEM"
+  printf 'phase=done\nstarted=%s\nroms=%s\nstorage=%s\n' "${t}" "${roms}" "${storage}" >"${MNT}/p2/${STATEDIR}/state"
+  sync
+  umount "${MNT}/p1" || die "cannot unmount p1"
   umount "${MNT}/p2" || die "cannot unmount p2"
+  ok "KERNEL, SYSTEM (sha256 equal), dtbs, rp4pro"
 
   step "checking both filesystems (e2fsck -fn)"
   e2fsck -fn "${LOOP}p1" >>"${LOG}" 2>&1 || die "e2fsck p1 reports problems"
@@ -494,14 +720,42 @@ install_internal() {
 
   [ "${BOOTB}" = same ] || [ "${BOOTB}" = same-but-id ] ||
     warn "slot b still boots another system: never let the handheld start slot b (see the guide)"
-  say "RESULT: ROCKNIX is installed on internal storage. Reboot to start it; the SD card can stay in (ROMs) or be removed. Log and backups: ${OUT}"
+  say "RESULT: ROCKNIX is installed on internal storage. Reboot to start it; keep this SD card as the rescue card (it can stay in: its games show up per system). Log and backups: ${OUT}"
   sync
   return 0
 }
 
+# ---------------------------------------------------------------- ROM plan (read-only, for the menu)
+rom_plan() {
+  local sys k t=0 base avail
+  check >/dev/null 2>&1
+  [ ${FAILED} = 0 ] || { echo "RESULT: FAILED: the checks fail (run check)"; return 1; }
+  layout "${UD_SIZE}"
+  base=$(storage_kib); avail=$(free_est_kib)
+  echo "ROMPLAN base ${base}"
+  echo "ROMPLAN free ${avail}"
+  for sys in $(rom_systems); do
+    k=$(kib "${STORAGE}/roms/${sys}")
+    t=$((t + k))
+    echo "ROMPLAN sys ${sys} ${k}"
+  done
+  echo "ROMPLAN total ${t}"
+  [ $((base + t)) -le ${avail} ] && echo "ROMPLAN fits yes" || echo "ROMPLAN fits no"
+  echo "RESULT: storage $((base / 1048576)) GiB + ROMs $((t / 1048576)) GiB, internal storage about $((avail / 1048576)) GiB"
+  return 0
+}
+
 # ---------------------------------------------------------------- SD card -> ROM card
+# ROM files on the card that are not on internal storage (same path, same size)
+# below roms dir $1 (the card's) vs $2 (internal).  Prints "<files> <KiB>".
+card_only() {
+  manifest "$1" >"${MNT}/.c-card"; manifest "$2" >"${MNT}/.c-int"
+  only_in "${MNT}/.c-card" "${MNT}/.c-int" | awk '{ n++; k += int(($1 + 1023) / 1024) } END { print n + 0, k + 0 }'
+  rm -f "${MNT}/.c-card" "${MNT}/.c-int"
+}
+
 format_card() {
-  local src card cs sz st sys
+  local discard=$1 src card cs sz st sys m dir r
   FAILED=0
   src=$(mount_src "${FLASH}")
   case "${src}" in
@@ -510,21 +764,37 @@ format_card() {
   esac
   card=${RP4I_CARD:-mmcblk0}
   [ -b "${DEV}/${card}" ] || { echo "RESULT: FAILED: no SD card (${DEV}/${card})"; return 1; }
-  # nothing of the card may be the running system
-  for cs in $(awk '{ print $1 }' /proc/mounts); do
-    case "${cs}" in
-      ${DEV}/${card}*) ;;
-      *) continue ;;
+  # never the device the system runs from (internal = loop on UFS; a card in use as /flash or /storage: refuse)
+  for m in "${FLASH}" "${STORAGE}"; do
+    case "$(mount_src "${m}")" in
+      ${DEV}/${card}*) echo "RESULT: FAILED: ${m} is on the SD card: not touching it"; return 1 ;;
     esac
-    st=$(awk -v d="${cs}" '$1 == d { print $2 }' /proc/mounts)
-    for sys in ${st}; do
-      case "${sys}" in
-        /storage/games-external|/storage/roms) umount "${sys}" 2>/dev/null ;;
-        *) echo "RESULT: FAILED: ${cs} is mounted on ${sys}: not touching the card"; return 1 ;;
-      esac
+  done
+  # ROMs that exist only on the card would be lost
+  r=
+  for cs in $(awk -v d="${DEV}/${card}" 'index($1, d) == 1 { print $2 }' "${CARD_MOUNTS}"); do
+    for dir in "${cs}/roms" "${cs}/games-internal/roms"; do
+      [ -d "${dir}" ] || continue
+      r=$(card_only "${dir}" "${STORAGE}/games-internal/roms")
+      [ "${r% *}" = 0 ] && continue
+      if [ "${discard}" = yes ]; then
+        say "WARN  ${r% *} ROM files ($(( ${r#* } / 1024 )) MiB) are only on the card: erased as asked (--discard-card-roms)"
+      else
+        echo "FAIL  ${r% *} ROM files ($(( ${r#* } / 1024 )) MiB) in ${dir} are not on internal storage"
+        echo "RESULT: FAILED: the SD card holds games that are not on internal storage; copy them first (or pass --discard-card-roms). Nothing was changed."
+        return 1
+      fi
     done
   done
-  grep -q "^${DEV}/${card}" /proc/mounts && { echo "RESULT: FAILED: the SD card is still mounted"; return 1; }
+  # unmount the card (games-external, per-system merge mounts, roms)
+  for m in $(awk '$2 ~ "^/storage/roms/" { print $2 }' /proc/mounts | sort -r); do umount "${m}" 2>/dev/null; done
+  for cs in $(awk -v d="${DEV}/${card}" 'index($1, d) == 1 { print $2 }' /proc/mounts | sort -r); do
+    case "${cs}" in
+      /storage/games-external|/storage/roms|/var/media/*) umount "${cs}" 2>/dev/null ;;
+      *) echo "RESULT: FAILED: the card is mounted on ${cs}: not touching it"; return 1 ;;
+    esac
+  done
+  grep -q "^${DEV}/${card}" "${MOUNTS}" && { echo "RESULT: FAILED: the SD card is still mounted"; return 1; }
   sz=$(cat "${SYSFS}/class/block/${card}/size")
   P1_SECTORS=$(( (sz - 2048) / 2048 * 2048 ))
   [ ${P1_SECTORS} -gt 0 ] || { echo "RESULT: FAILED: SD card too small"; return 1; }
@@ -549,11 +819,15 @@ format_card() {
   say "STEP 3/3 roms folders"
   mkdir -p "${MNT}/card" && mount "${DEV}/${card}p1" "${MNT}/card" || { echo "RESULT: FAILED: cannot mount the new card"; return 1; }
   mkdir -p "${MNT}/card/roms"
-  for sys in /storage/roms/*/; do
+  for sys in "${STORAGE}"/games-internal/roms/*/; do
     [ -d "${sys}" ] && mkdir -p "${MNT}/card/roms/$(basename "${sys}")"
   done
   sync; umount "${MNT}/card"
-  say "RESULT: SD card is now a ROM card (exFAT RP4ROMS, /roms/<system>). Copy ROMs to it on a PC; restart to use it."
+  # games on the card show up per system next to the internal ones
+  cfg_set "${STORAGE}/.config/system/configs/system.cfg" system.merged.mode persystem ||
+    say "WARN  no ${STORAGE}/.config/system/configs/system.cfg: set system.merged.mode=persystem there for the per-system merge"
+  [ -n "${RP4I_NO_AUTOMOUNT:-}" ] || systemctl restart rocknix-automount 2>/dev/null
+  say "RESULT: the SD card is now a ROM card (exFAT RP4ROMS, roms/<system>, readable on a PC). Copy games into roms/<system>; restart EmulationStation to see them."
   return 0
 }
 
@@ -580,7 +854,7 @@ ask() {
 }
 
 interactive() {
-  local copy=no
+  local roms=all
   mkdir -p "${MNT}"
   echo "== ROCKNIX: install to internal storage (Retroid Pocket 4 Pro)"
   check; echo
@@ -589,9 +863,10 @@ interactive() {
   echo "!!! (apps, photos, Android settings). Android itself stays, but will not"
   echo "!!! start cleanly again until it is factory reset."
   ask "Type ERASE to continue:" ERASE || { echo "RESULT: cancelled, nothing written."; exit 1; }
-  ask "Copy this card's /storage (settings, saves, BIOS; no ROMs)? [y/N]" y && copy=yes
+  rom_plan | grep -v '^RESULT'
+  ask "Copy the ROMs too (all systems)? [Y/n]" n && roms=none
   ask "Last chance. Type YES to install now:" YES || { echo "RESULT: cancelled, nothing written."; exit 1; }
-  install_internal ${copy}
+  install_internal ${roms} yes no
 }
 
 # ---------------------------------------------------------------- main
@@ -603,22 +878,42 @@ case "${1:-}" in
     if check; then echo "RESULT: ready to install"; exit 0; fi
     echo "RESULT: cannot install (see FAIL above). Nothing was written."; exit 1 ;;
   install)
-    shift; erase=no; copy=no; reboot=no
-    for a in "$@"; do
-      case "${a}" in
+    shift; erase=no; storage=yes; roms=all; restart=no; reboot=no
+    while [ $# -gt 0 ]; do
+      case "$1" in
         --erase-android-userdata) erase=yes ;;
-        --copy-storage) copy=yes ;;
+        --copy-storage) storage=yes ;;
+        --no-storage) storage=no ;;
+        --roms) shift; roms=${1:-} ;;
+        --roms=*) roms=${1#--roms=} ;;
+        --restart) restart=yes ;;
         --reboot) reboot=yes ;;
-        *) echo "unknown option ${a}"; exit 2 ;;
+        *) echo "unknown option $1"; exit 2 ;;
       esac
+      shift
     done
+    [ -n "${roms}" ] || { echo "RESULT: refused: --roms needs all, none or a list of systems"; exit 2; }
     [ ${erase} = yes ] || { echo "RESULT: refused: install erases Android user data; pass --erase-android-userdata"; exit 2; }
-    install_internal ${copy} || exit 1
+    if [ -z "${RP4I_INHIBITED:-}" ] && command -v systemd-inhibit >/dev/null 2>&1 &&
+       systemd-inhibit --list >/dev/null 2>&1; then
+      # no sleep or power-key suspend while copying (the copy can take an hour)
+      RP4I_INHIBITED=1 exec systemd-inhibit --what=sleep:idle:handle-suspend-key:handle-power-key \
+        --who=rp4pro-install-internal --why="installing to internal storage" "$0" install --erase-android-userdata \
+        --roms "${roms}" $([ ${storage} = no ] && echo --no-storage) $([ ${restart} = yes ] && echo --restart) \
+        $([ ${reboot} = yes ] && echo --reboot)
+    fi
+    install_internal "${roms}" ${storage} ${restart} || exit 1
     [ ${reboot} = yes ] && { sync; systemctl reboot; }
     exit 0 ;;
   format-card)
     [ "${2:-}" = --erase-sd-card ] || { echo "RESULT: refused: pass --erase-sd-card"; exit 2; }
-    mkdir -p "${MNT}"; format_card; exit $? ;;
+    case "${3:-}" in
+      "") discard=no ;;
+      --discard-card-roms) discard=yes ;;
+      *) echo "unknown option $3"; exit 2 ;;
+    esac
+    mkdir -p "${MNT}"; format_card ${discard}; exit $? ;;
+  rom-plan) mkdir -p "${MNT}"; rom_plan; exit $? ;;
   status) status; exit 0 ;;
   where)
     case "$(mount_src "${FLASH}")" in
@@ -629,7 +924,7 @@ case "${1:-}" in
     exit 0 ;;
   ask) interactive; exit $? ;;
   "")
-    [ -t 0 ] || { sed -n '2,29p' "$0"; exit 2; }
+    [ -t 0 ] || { sed -n '2,45p' "$0"; exit 2; }
     interactive; exit $? ;;
-  *) sed -n '2,29p' "$0"; exit 2 ;;
+  *) sed -n '2,45p' "$0"; exit 2 ;;
 esac
