@@ -35,7 +35,8 @@
 # read through a loop device: p1 ext4 RP4FLASH = /flash, p2 ext4 RP4STORAGE =
 # /storage) it switches boot= and disk= to those labels.  An SD card whose
 # boot partition has /rp4pro-sdboot at its root keeps the SD card (rescue).
-# Any failed check leaves the SD labels and the loop detached.
+# Any failed check leaves the SD labels and the loop detached.  Whenever the
+# SD card is booted, userdata is set read-only too (image 53, RP4-53).
 
 # /init: retry an interrupted update (power loss) once instead of dropping it
 UPDATE_RETRY_ONCE=yes
@@ -447,6 +448,18 @@ rp4_sweep() {
   rp4_kmsg "${n} UFS block devices set read-only${1:+, ${1} (${RP4_UD_LABEL}) left writable}"
 }
 
+# booting from the SD card (the default, or the rescue marker): userdata
+# read-only too, so nothing on the SD system can write Android's data or an
+# internal install; rp4pro-install-internal makes it writable again only
+# after its confirmations
+rp4_ud_ro() {
+  if blockdev --setro "${RP4_DEV}/${RP4_UD}" 2>/dev/null; then
+    rp4_kmsg "booting from the SD card: ${RP4_UD} (${RP4_UD_LABEL}) set read-only too"
+  else
+    rp4_kmsg "cannot set ${RP4_UD} read-only"
+  fi
+}
+
 # the SD card's boot partition ($1 = LABEL=...) carries the rescue marker
 rp4_sd_marker() {
   local i=0 r=1
@@ -548,6 +561,7 @@ device_select_boot() {
 
   if rp4_sd_marker "${boot}"; then
     rp4_kmsg "SD card ${boot#LABEL=} has /${RP4_SDBOOT_MARKER}: booting from the SD card"
+    rp4_ud_ro
     return 0
   fi
 
@@ -555,6 +569,7 @@ device_select_boot() {
     [ -n "${RP4_LOOP}" ] && losetup -d "${RP4_LOOP}" 2>/dev/null
     RP4_LOOP=
     rp4_kmsg "no usable system in ${RP4_UD}: booting from the SD card"
+    rp4_ud_ro
     return 0
   fi
 

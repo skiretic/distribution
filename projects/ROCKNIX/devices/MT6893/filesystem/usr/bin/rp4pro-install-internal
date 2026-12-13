@@ -314,6 +314,8 @@ cleanup() {
   done
   [ -n "${LOOP}" ] && losetup -d "${LOOP}" 2>/dev/null
   LOOP=
+  # back to read-only, as the boot hook left it (the next boot decides anew)
+  [ -n "${UD_MADE_RW:-}" ] && [ -b "${DEV}/${UD}" ] && blockdev --setro "${DEV}/${UD}" 2>/dev/null
   [ -n "${BA:-}" ] && [ -b "${DEV}/${BA}" ] && blockdev --setro "${DEV}/${BA}" 2>/dev/null
   return 0
 }
@@ -398,7 +400,11 @@ check() {
   else
     fail "${UD} or ${BA} is not made of whole ${LBS}-byte blocks"
   fi
-  [ "$(blockdev --getro "${DEV}/${UD}" 2>/dev/null)" = 0 ] || fail "${UD} is read-only (the boot hook did not leave it writable)"
+  # the boot hook sets userdata read-only on an SD boot; the install makes it
+  # writable after the confirmations.  A read-only LU cannot be undone here.
+  [ "$(blockdev --getro "${DEV}/${DISK}" 2>/dev/null)" = 0 ] || fail "${DISK} (the whole LU) is read-only: userdata cannot be made writable"
+  [ "$(blockdev --getro "${DEV}/${UD}" 2>/dev/null)" = 0 ] ||
+    info "${UD} is read-only (SD boot); the install makes it writable after the confirmations"
 
   # 5 layout fits
   if layout "${UD_SIZE}"; then
@@ -557,6 +563,8 @@ install_internal() {
   ok "boot_a.img ($(wc -c <"${OUT}/boot_a.img" | tr -d ' ') B, ${ba_sha}), gpt-primary.bin, gpt-backup.bin, partitions.txt"
 
   step "partition table inside userdata (Android user data is erased from here on)"
+  blockdev --setrw "${DEV}/${UD}" 2>/dev/null; UD_MADE_RW=1
+  [ "$(blockdev --getro "${DEV}/${UD}" 2>/dev/null)" = 0 ] || die "cannot make ${UD} writable (nothing written to it)"
   mbr "${UD_SIZE}" "${MNT}/.mbr"
   if [ ${resume} = yes ]; then
     [ "$(head_sha "${DEV}/${UD}" 512)" = "$(sha <"${MNT}/.mbr")" ] || die "resume: the partition table is not ours any more"
