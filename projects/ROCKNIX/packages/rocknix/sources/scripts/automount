@@ -258,7 +258,10 @@ function find_games() {
         # Assume this is an android boot device and ignore it.
         continue
       fi
-      ISMOUNTED="$(grep "${DEV}" /proc/mounts) >/dev/null 2>&1"
+      ### udevil can mount the card on /var/media/<label> before this runs;
+      ### that mount does not make the card unavailable: ignore it here, as
+      ### mount_games does, so mount_games unmounts /var/media/* and mounts it.
+      ISMOUNTED="$(grep "${DEV}" /proc/mounts | grep -v -e "/var/media") >/dev/null 2>&1"
       if [ ! "$?" = 0 ] && \
          [ -e "${DEV}" ] && \
          [ ! -e "/storage/.please_resize_me" ]
