@@ -460,6 +460,10 @@ check() {
     IMG_SIZE=
   fi
 
+  # the rescue marker on the card makes the boot hook keep the card
+  [ -e "${FLASH}/rp4pro-sdboot" ] &&
+    warn "this card has /rp4pro-sdboot (rescue marker): after the install the handheld keeps starting from the card until that file is removed"
+
   # 9 room on the card for the backups (boot_a; boot_b too while it is not ROCKNIX:
   # the stock boot image, the way back to Android)
   need=$((BA_SECTORS * 512 + CARD_SPARE))
