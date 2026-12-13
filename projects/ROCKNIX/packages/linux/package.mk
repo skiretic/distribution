@@ -116,19 +116,22 @@ case ${DEVICE} in
     # 9f149262fa + the bt IRQ-wake fix) + panfrost audit f95f5a77a707,
     # 024d20b4ff1e, d900297227a2 + cherry-pick -x 55a78d00fb (RP4-67: the MT6893
     # probe-time reset after perfcnt init)): image 56's kernel with the GPU fixes.
+    # Image 56c (rp4pro-rocknix56c 0dae9a189adf = 56b's e14d4c41d1 + bc9b6bcca860,
+    # 3a889f1866a5 (cycle counter refs), 0dae9a189adf (pre-reset L2 clean under
+    # the reset lock)).
     # The board DT is linked into the Image (CONFIG_MT6893_EMBEDDED_DTB_*) and
     # replaces LK's tree in setup_arch(), so the boot_a dtb section stays stock.
     # It comes from a local tarball made with git archive (.git excluded):
-    #   git -C /Volumes/rp4build/mt6891-linux archive --format=tar --prefix=linux/ e14d4c41d1 \
-    #     | gzip -n -9 > /Volumes/rp4build/rocknix56b-work/linux-mt6893-rocknix56b.tar.gz
-    #   sha256 3e41c8587609d8a81a1a4b25bd381bbefbbee3ecd4c2f07dc92181b00db18748
+    #   git -C /Volumes/rp4build/mt6891-linux archive --format=tar --prefix=linux/ 0dae9a189adf \
+    #     | gzip -n -9 > /Volumes/rp4build/rocknix56c-work/linux-mt6893-rocknix56c.tar.gz
+    #   sha256 06179da72f05fe29bd02440a9d4ec18c53fdee99e21370ea19ca98db14bff75d
     # MT6893_KERNEL_TARBALL overrides the path; MT6893_KERNEL_VERSION names the
-    # build dir (use the commit, e.g. "rp4pro-rocknix56b-e14d4c41d1").
+    # build dir (use the commit, e.g. "rp4pro-rocknix56c-0dae9a189adf").
     # ROCKNIX's generic mainline/7.3 patches are not applied: they are not needed
     # here and two of them do not apply to this tree;
     # devices/MT6893/patches/linux/*.patch still apply.
-    PKG_VERSION="${MT6893_KERNEL_VERSION:-rp4pro-rocknix56b-e14d4c41d1}"
-    PKG_URL="file://${MT6893_KERNEL_TARBALL:-/Volumes/rp4build/rocknix56b-work/linux-mt6893-rocknix56b.tar.gz}"
+    PKG_VERSION="${MT6893_KERNEL_VERSION:-rp4pro-rocknix56c-0dae9a189adf}"
+    PKG_URL="file://${MT6893_KERNEL_TARBALL:-/Volumes/rp4build/rocknix56c-work/linux-mt6893-rocknix56c.tar.gz}"
     PKG_SHA256=""
     PKG_PATCH_DIRS="${DEVICE}"
     # perf from this tree is untested with the ROCKNIX toolchain
