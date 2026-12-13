@@ -1359,48 +1359,66 @@ for i in ${STORAGE} ${FLASH} ; do
     fi
   fi
 done
+# Device hook (devices/<DEVICE>/device.init): may switch to another root
+# (NEWROOT, with /flash and /storage moved under it, and NEWINIT); it undoes
+# its own steps and leaves NEWROOT unset on any failure
+NEWROOT=
+NEWINIT=
+if type device_select_root >/dev/null 2>&1; then
+  device_select_root
+fi
+if [ -n "${NEWROOT}" ]; then
+  INIT_UNIT=
+else
+  NEWROOT=/sysroot
+  NEWINIT=/usr/lib/systemd/systemd
+fi
+
 # move some special filesystems
-/usr/bin/busybox mount --move /dev /sysroot/dev
-/usr/bin/busybox mount --move /proc /sysroot/proc
-/usr/bin/busybox mount --move /sys /sysroot/sys
-/usr/bin/busybox mount --move /run /sysroot/run
+/usr/bin/busybox mount --move /dev ${NEWROOT}/dev
+/usr/bin/busybox mount --move /proc ${NEWROOT}/proc
+/usr/bin/busybox mount --move /sys ${NEWROOT}/sys
+/usr/bin/busybox mount --move /run ${NEWROOT}/run
 /usr/bin/busybox rm -fr /tmp
 
-# setup kernel overlays
-/usr/bin/busybox chroot /sysroot /usr/sbin/kernel-overlays-setup
+# setup kernel overlays (ROCKNIX only: another root gets its modules and
+# firmware from the device hook)
+if [ "${NEWROOT}" = "/sysroot" ]; then
+  /usr/bin/busybox chroot /sysroot /usr/sbin/kernel-overlays-setup
+fi
 
 # tell OE settings addon to disable updates
 if [ "${UPDATE_DISABLED}" = "yes" ]; then
-  echo "" > /sysroot/dev/.update_disabled
+  echo "" > ${NEWROOT}/dev/.update_disabled
 fi
 
 if [ "${FLASH_NETBOOT}" = "yes" ]; then
-  echo "" > /sysroot/dev/.flash_netboot
+  echo "" > ${NEWROOT}/dev/.flash_netboot
 fi
 
 if [ "${KERNEL_IPCONFIG}" = "yes" ]; then
-  echo "" > /sysroot/dev/.kernel_ipconfig
+  echo "" > ${NEWROOT}/dev/.kernel_ipconfig
 fi
 
 # swap can not be used over nfs.(see scripts/mount-swap)
 if [ "${STORAGE_NETBOOT}" = "yes" ]; then
-  echo "" > /sysroot/dev/.storage_netboot
+  echo "" > ${NEWROOT}/dev/.storage_netboot
 fi
 
-if [ -f /sysroot/storage/.please_resize_me ]; then
+if [ "${NEWROOT}" = "/sysroot" ] && [ -f /sysroot/storage/.please_resize_me ]; then
   INIT_UNIT="--unit=fs-resize.target"
 fi
 
 # stop output redirection
 [ -n "${TEE_PID}" ] && kill ${TEE_PID} &>/dev/null
-if [ -s /sysroot/dev/init.log ]; then
-  /usr/bin/busybox mv /sysroot/dev/init.log /sysroot/storage/init.log
+if [ -s ${NEWROOT}/dev/init.log ]; then
+  /usr/bin/busybox mv ${NEWROOT}/dev/init.log ${NEWROOT}/storage/init.log
 else
-  /usr/bin/busybox rm -f /sysroot/dev/init.log
-  /usr/bin/busybox rm -f /sysroot/storage/init.log
+  /usr/bin/busybox rm -f ${NEWROOT}/dev/init.log
+  /usr/bin/busybox rm -f ${NEWROOT}/storage/init.log
 fi
 
 # switch to new sysroot and start real init
-exec /usr/bin/busybox switch_root /sysroot /usr/lib/systemd/systemd ${INIT_ARGS} ${INIT_UNIT}
+exec /usr/bin/busybox switch_root ${NEWROOT} ${NEWINIT} ${INIT_ARGS} ${INIT_UNIT}
 
 error "switch_root" "Error in initramfs. Could not switch to new root"
