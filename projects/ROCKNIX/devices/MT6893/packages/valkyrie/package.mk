@@ -2,6 +2,13 @@
 # Copyright (C) 2026-present ROCKNIX (https://github.com/ROCKNIX)
 
 PKG_NAME="valkyrie"
+# 7e9b2d2bf09 = local branch valkyrie-perf on valkyrie-58 59a09e07693 (below),
+# RP4-84 MK8 replay +8.9 %: bf8b18dfed4 lazy fragment -> vertex-stage barrier
+# dependency (PANVK_DEBUG=no_lazy_vs_dep reverts), cf356ed5480 VALK_STATS=1
+# per-second counters (off unless set), 556dc391982 short per-job BO lists
+# (PANVK_DEBUG=full_bo_lists reverts), 34e3d2a03a7 PANVK_DEBUG=no_live_bos
+# measurement knob (off unless set), 7e9b2d2bf09 reads_ordered_mem OR-ed over
+# the IDVS variants (fix-1 bug).
 # 59a09e07693 = local branch valkyrie-58: valkyrie-56d 72602a542e3 (below)
 # + merge valkyrie-rp4-54 40043193d9d (RP4-54: every device BO listed on the
 # last batch of a submit, 4f035d4215a; host-set event waits, 03a32e1b862;
@@ -48,8 +55,8 @@ PKG_NAME="valkyrie"
 #   git archive --format=tar --prefix=valkyrie-<sha>/ <sha> | gzip -n
 # (made with macOS gzip; PKG_SHA256 is that file's). valkyrie:host must be
 # rebuilt from the same tree.
-PKG_VERSION="59a09e076931e6a9f4b3c88cb8946fd7bea41fd1"
-PKG_SHA256="73a2588afe4cfb0b9dc60ceba2603fdfb5ab1fc0a2200582250baecc525e6b12"
+PKG_VERSION="7e9b2d2bf0933c48e507f173a5616addea19ed94"
+PKG_SHA256="35362ecc706de0bf70f2232ab7179907463b93b49f57c06f73c7aa33488b1347"
 PKG_LICENSE="MIT"
 PKG_SITE="https://github.com/skiretic/valkyrie"
 PKG_URL="${PKG_SITE}/archive/${PKG_VERSION}.tar.gz"
