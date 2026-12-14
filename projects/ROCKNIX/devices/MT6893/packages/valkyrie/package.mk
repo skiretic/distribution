@@ -2,6 +2,15 @@
 # Copyright (C) 2026-present ROCKNIX (https://github.com/ROCKNIX)
 
 PKG_NAME="valkyrie"
+# 67edf3533f5 = local branch valkyrie-61 (RP4-71 M3): valkyrie-xfb 30f6503ef74
+# (on 114cf5c43f6, below: VK_EXT_transform_feedback through libpoly's GS
+# emulation, passthrough GS for VS-only pipelines, XFB stream queries,
+# vkCmdDrawIndirectByteCountEXT; VK_EXT_primitives_generated_query; knobs
+# PANVK_DEBUG=no_xfb, no_pgq) merged with valkyrie-dic d5561fa1674 (on
+# 114cf5c43f6: drawIndirectCount via a predicate kernel, pipeline statistics
+# queries, inheritedQueries; 5 additive conflicts, both kept) + 6fa083760b5
+# statistics count the XFB passthrough GS as no GS, d9d5f8045de statistics
+# for byte-count draws, 67edf3533f5 statistics updates ordered across batches.
 # 114cf5c43f6 = local branch valkyrie-60 on valkyrie-perf2 095c663800f (RP4-84
 # round 2 on 7e9b2d2bf09, below: 5ce2e90c633 v9 ZS preload INTERSECT,
 # 17ed0330cf7 render-pass merge, 4e56917e41a compute fold, 0d946b86529 +
@@ -67,8 +76,8 @@ PKG_NAME="valkyrie"
 #   git archive --format=tar --prefix=valkyrie-<sha>/ <sha> | gzip -n
 # (made with macOS gzip; PKG_SHA256 is that file's). valkyrie:host must be
 # rebuilt from the same tree.
-PKG_VERSION="114cf5c43f69eaedbf01e9e98b0c61c695d7063b"
-PKG_SHA256="5db232d44ad9e6accb65045b6ee7ab466f7ec51a235a183ed7aff685a1b12bcd"
+PKG_VERSION="67edf3533f512727031b546ce83d9b974e8ca18c"
+PKG_SHA256="2e9b4d23c6fe045fc529f7fcd921778f7bea43973db2f93c0decbaa6a000fb8b"
 PKG_LICENSE="MIT"
 PKG_SITE="https://github.com/skiretic/valkyrie"
 PKG_URL="${PKG_SITE}/archive/${PKG_VERSION}.tar.gz"
