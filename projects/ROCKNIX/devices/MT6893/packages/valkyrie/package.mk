@@ -2,6 +2,18 @@
 # Copyright (C) 2026-present ROCKNIX (https://github.com/ROCKNIX)
 
 PKG_NAME="valkyrie"
+# 114cf5c43f6 = local branch valkyrie-60 on valkyrie-perf2 095c663800f (RP4-84
+# round 2 on 7e9b2d2bf09, below: 5ce2e90c633 v9 ZS preload INTERSECT,
+# 17ed0330cf7 render-pass merge, 4e56917e41a compute fold, 0d946b86529 +
+# b1fd7886b8b + 095c663800f copy merge; knobs PANVK_DEBUG=zs_preload_early,
+# no_rp_merge, no_copy_fold, no_copy_merge; MK8 replay +34.9 %) + merge
+# valkyrie-gs2 08a2fd100ca (RP4-71 M2 on 7e9b2d2bf09: 1caa97a055f GS atomic
+# counters, 7785e8d37d6 v9 multiDrawIndirect + gl_DrawID + multiview GS,
+# 08a2fd100ca maxGeometryShaderInvocations 127; 2 conflicts in
+# jm/panvk_vX_cmd_draw.c, perf2's jm_merge_before_draw() kept first) +
+# 114cf5c43f6 merge state recorded for every draw in the batch it lands in
+# (a multi-draw-indirect call split by the job limit lost the writes of its
+# later commands; tools/vkbench/mergeprobe t4).
 # 7e9b2d2bf09 = local branch valkyrie-perf on valkyrie-58 59a09e07693 (below),
 # RP4-84 MK8 replay +8.9 %: bf8b18dfed4 lazy fragment -> vertex-stage barrier
 # dependency (PANVK_DEBUG=no_lazy_vs_dep reverts), cf356ed5480 VALK_STATS=1
@@ -55,8 +67,8 @@ PKG_NAME="valkyrie"
 #   git archive --format=tar --prefix=valkyrie-<sha>/ <sha> | gzip -n
 # (made with macOS gzip; PKG_SHA256 is that file's). valkyrie:host must be
 # rebuilt from the same tree.
-PKG_VERSION="7e9b2d2bf0933c48e507f173a5616addea19ed94"
-PKG_SHA256="35362ecc706de0bf70f2232ab7179907463b93b49f57c06f73c7aa33488b1347"
+PKG_VERSION="114cf5c43f69eaedbf01e9e98b0c61c695d7063b"
+PKG_SHA256="5db232d44ad9e6accb65045b6ee7ab466f7ec51a235a183ed7aff685a1b12bcd"
 PKG_LICENSE="MIT"
 PKG_SITE="https://github.com/skiretic/valkyrie"
 PKG_URL="${PKG_SITE}/archive/${PKG_VERSION}.tar.gz"
