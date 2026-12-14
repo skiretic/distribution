@@ -2,6 +2,17 @@
 # Copyright (C) 2026-present ROCKNIX (https://github.com/ROCKNIX)
 
 PKG_NAME="valkyrie"
+# 59a09e07693 = local branch valkyrie-58: valkyrie-56d 72602a542e3 (below)
+# + merge valkyrie-rp4-54 40043193d9d (RP4-54: every device BO listed on the
+# last batch of a submit, 4f035d4215a; host-set event waits, 03a32e1b862;
+# empty indirect draws as NULL jobs, 590e022ea72; live-BO handles kept to the
+# submit ioctl, 5206404be1b; event fence check by export, 40043193d9d; its
+# heap clamp c3c9443380c conflicted in panvk_physical_device.c and 56d's
+# VA-minus-1-GB clamp was kept) + merge valkyrie-gloss d59b0037b25
+# (valkyrie-tls ecf90915b67 device-shared TLS per stack class, MK8 BO leak,
+# PANVK_NO_SHARED_TLS=1 reverts; 92c698ead94 colour mask widened with
+# blending off, MK8 blue squares; d59b0037b25 Valhall BLEND register format
+# AUTO for 32-bit outputs, MK8 race gloss, RP4-82); clean merge.
 # 72602a542e3 = local branch valkyrie-56d: valkyrie-va dc1ff3d3ab4 (on
 # valkyrie-56c e517fef9cb7, below: heap/budget sized from the user GPU VA the
 # kernel reports, GET_PARAM 0x52503403, RP4-78) merged with valkyrie-gs
@@ -37,8 +48,8 @@ PKG_NAME="valkyrie"
 #   git archive --format=tar --prefix=valkyrie-<sha>/ <sha> | gzip -n
 # (made with macOS gzip; PKG_SHA256 is that file's). valkyrie:host must be
 # rebuilt from the same tree.
-PKG_VERSION="72602a542e34ed04eabdb68afe39659dbeb1d4eb"
-PKG_SHA256="06ebe541923e98a13d2786ab5019a94bd12dcab9c177288ef1e172840bf9048b"
+PKG_VERSION="59a09e076931e6a9f4b3c88cb8946fd7bea41fd1"
+PKG_SHA256="73a2588afe4cfb0b9dc60ceba2603fdfb5ab1fc0a2200582250baecc525e6b12"
 PKG_LICENSE="MIT"
 PKG_SITE="https://github.com/skiretic/valkyrie"
 PKG_URL="${PKG_SITE}/archive/${PKG_VERSION}.tar.gz"
