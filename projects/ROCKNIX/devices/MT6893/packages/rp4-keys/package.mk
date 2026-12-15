@@ -13,8 +13,10 @@ PKG_DEPENDS_INIT="toolchain"
 PKG_LONGDESC="Vol+/Vol-/Power key reader for the RP4 Pro initramfs boot chooser"
 PKG_TOOLCHAIN="manual"
 
+# -fno-link-libatomic: GCC 15 adds -latomic_asneeded to every link and the
+# toolchain has no static libatomic_asneeded (the helper uses no atomics)
 make_init() {
-  ${CC} ${CFLAGS} -Wall -Wextra -static -o rp4-keys rp4-keys.c ${LDFLAGS}
+  ${CC} ${CFLAGS} -Wall -Wextra -static -fno-link-libatomic -o rp4-keys rp4-keys.c ${LDFLAGS}
   ${STRIP} rp4-keys
 }
 
