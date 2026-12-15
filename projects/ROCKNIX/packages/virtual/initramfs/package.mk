@@ -16,6 +16,11 @@ if [ "${ISCSI_SUPPORT}" = yes ]; then
   PKG_DEPENDS_INIT+=" open-iscsi:init"
 fi
 
+# RP4 Pro boot chooser key reader (devices/MT6893/packages/rp4-keys)
+if [ "${DEVICE}" = "MT6893" ]; then
+  PKG_DEPENDS_INIT+=" rp4-keys:init"
+fi
+
 if [ "${INITRAMFS_PARTED_SUPPORT}" = yes ]; then
   PKG_DEPENDS_INIT+=" parted:init"
 fi
