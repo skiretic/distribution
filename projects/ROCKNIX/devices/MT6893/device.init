@@ -719,15 +719,15 @@ rp4_desktop_root() {
 
 # ---------------------------------------------------------------------------
 # Boot chooser (RP4-57 phase 1): /init calls device_select_root after
-# prepare_sysroot.  For ~1.5 s the bottom line says "Vol- : boot menu"; Vol-
-# held or pressed then opens a text menu on the console (fbcon tty0):
+# prepare_sysroot.  For ~1.5 s the bottom line says "Vol+ : boot menu"; Vol+
+# held (from power-on) or pressed then opens a text menu on the console (fbcon tty0):
 #   ROCKNIX              the normal boot (always the default entry)
 #   Desktop              only when /storage/desktop/rootfs.img exists; the
 #                        desktop switch above, unchanged (rp4_desktop_root)
 #   ROCKNIX safe mode    ROCKNIX without EmulationStation (textmode.target,
 #                        the same unit as the ROCKNIX "textmode" cmdline word)
 #   Power off
-# Vol+/Vol- move, Power selects.  Nothing pressed, no key reader, any reader
+# In the menu Vol+ = up, Vol- = down, Power selects.  Nothing pressed, no key reader, any reader
 # error or 30 s without a key = ROCKNIX.  Without the menu the one-shot flag
 # (ES "REBOOT TO DESKTOP") still boots the desktop; when the menu is opened
 # its choice wins and the flag is deleted.  Keys are read by
@@ -735,7 +735,7 @@ rp4_desktop_root() {
 # Nothing is written but the log /storage/rp4pro-boot.log (and the flag
 # deletion).  Note: ROCKNIX's own recovery_mode (USB mass storage export of
 # the SD card) still runs when Vol- is held at the very start of /init, long
-# before this window.
+# before this window; that is why the menu key is Vol+ (owner, 12-15).
 
 RP4_KEYS=/usr/bin/rp4-keys
 RP4_TTY=/dev/console
@@ -805,7 +805,7 @@ rp4_menu_draw() {
     fi
     i=$((i + 1))
   done
-  rp4_out '\n  Vol+/Vol- move, Power selects\n'
+  rp4_out '\n  Vol+ up, Vol- down, Power selects\n'
 }
 
 # the menu; sets RP4_CHOICE
@@ -862,13 +862,13 @@ rp4_chooser() {
   fi
   held="${RP4_KEYS_OUT}"
   case " ${held} " in
-    *" VOLUMEDOWN "*) open="Vol- held" ;;
+    *" VOLUMEUP "*) open="Vol+ held" ;;
   esac
   if [ -z "${open}" ]; then
-    rp4_out '\033[1000H\033[2K==> Vol- : boot menu'
+    rp4_out '\033[1000H\033[2K==> Vol+ : boot menu'
     rp4_keys_wait ${RP4_MENU_WINDOW_MS}
     rc=$?
-    [ ${rc} -eq 0 ] && [ "${RP4_KEYS_OUT}" = VOLUMEDOWN ] && open="Vol- pressed"
+    [ ${rc} -eq 0 ] && [ "${RP4_KEYS_OUT}" = VOLUMEUP ] && open="Vol+ pressed"
     if [ -z "${open}" ]; then
       rp4_out '\033[1000H\033[2K==> Loading, please wait...'
       rp4_blog "window ${RP4_MENU_WINDOW_MS} ms: ${RP4_KEYS_OUT:-no key} (exit ${rc}), held at start '${held}': no menu"
