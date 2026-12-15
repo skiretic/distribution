@@ -2,6 +2,15 @@
 # Copyright (C) 2026-present ROCKNIX (https://github.com/ROCKNIX)
 
 PKG_NAME="valkyrie"
+# f68a1e71154 = local branch valkyrie-audit2-all (RP4-72 Valkyrie audit round 2) on
+# 67edf3533f5 (below), 21 fixes merged from valkyrie-audit2-merge d674e2f9c10,
+# -xfb 5f474879fa9, -gs 5e2afca3f86 and valkyrie-audit2 65f4bd9adc6: render-pass
+# merge hazards (memory overlap, provoking vertex, no-attachment passes, loadOp
+# CLEAR), XFB/PGQ 64-bit counters, >= 2 GiB XFB buffers, count-draw/XFB/PGQ/
+# statistics batch ordering, meta ops out of statistics, event waits in queue
+# order (held submits, resets, syncobjs without a fence), GS buffer sizing
+# overflow, GS tiler heap budget, poly heap reset per batch, capped TLS/WLS BO
+# free list, gs_xfb only where GS is implemented.
 # 67edf3533f5 = local branch valkyrie-61 (RP4-71 M3): valkyrie-xfb 30f6503ef74
 # (on 114cf5c43f6, below: VK_EXT_transform_feedback through libpoly's GS
 # emulation, passthrough GS for VS-only pipelines, XFB stream queries,
@@ -76,8 +85,8 @@ PKG_NAME="valkyrie"
 #   git archive --format=tar --prefix=valkyrie-<sha>/ <sha> | gzip -n
 # (made with macOS gzip; PKG_SHA256 is that file's). valkyrie:host must be
 # rebuilt from the same tree.
-PKG_VERSION="67edf3533f512727031b546ce83d9b974e8ca18c"
-PKG_SHA256="2e9b4d23c6fe045fc529f7fcd921778f7bea43973db2f93c0decbaa6a000fb8b"
+PKG_VERSION="f68a1e711544139c4e4d2b90797a39dd1b14a91e"
+PKG_SHA256="954432c106eb73d67e728bb9d6754a7b2ed6aeebd7bd7c2dabd7497b45537c10"
 PKG_LICENSE="MIT"
 PKG_SITE="https://github.com/skiretic/valkyrie"
 PKG_URL="${PKG_SITE}/archive/${PKG_VERSION}.tar.gz"
