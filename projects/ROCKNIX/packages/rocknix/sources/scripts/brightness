@@ -34,6 +34,8 @@ done
 # accepted), BRIGHTNESS_RAW_MIN (level written at 0 %, scale linear above it).
 BRIGHTNESS_MIN_PERCENT=5
 BRIGHTNESS_RAW_MIN=0
+# BRIGHTNESS_ZERO_OFF=1: 0 % writes level 0 (backlight off) instead of BRIGHTNESS_RAW_MIN.
+BRIGHTNESS_ZERO_OFF=0
 if [ -r /usr/share/rocknix/brightness.conf ]; then
   . /usr/share/rocknix/brightness.conf
 fi
@@ -46,6 +48,10 @@ SCREEN_INPUT=1
 _compute_raw() {
   local percent="${1}"
   local max_val="${2}"
+  if [ "${percent}" -eq 0 ] && [ "${BRIGHTNESS_ZERO_OFF}" = 1 ]; then
+    echo 0
+    return
+  fi
   if [ "${BRIGHTNESS_RAW_MIN}" -gt 0 ]; then
     echo $(( BRIGHTNESS_RAW_MIN + ((max_val - BRIGHTNESS_RAW_MIN) * percent + 50) / 100 ))
     return
