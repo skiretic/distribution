@@ -134,6 +134,9 @@ case ${DEVICE} in
     # 84980a4d1981 + 2 panfrost fixes from RP4-72 rounds 4/5: 0075dfaa1cc9
     # (panfrost_job_hard_stop_as() hard-stops only the checked job), 1b45576d7d3b
     # (the MMU IRQ thread no longer handles stale RAWSTAT faults of a faulty AS)).
+    # Image 64 (rp4pro-rocknix64 1b45576d7d3b): the same source and tarball as 63;
+    # only the config changes (desktop options + LOCALVERSION/cmdline marker), so the
+    # build dir is named rp4pro-rocknix64-1b45576d7d3b.
     # The board DT is linked into the Image (CONFIG_MT6893_EMBEDDED_DTB_*) and
     # replaces LK's tree in setup_arch(), so the boot_a dtb section stays stock.
     # It comes from a local tarball made with git archive (.git excluded):
@@ -141,11 +144,11 @@ case ${DEVICE} in
     #     | gzip -n -9 > /Volumes/rp4build/rocknix63-work/linux-mt6893-rocknix63.tar.gz
     #   sha256 80622de38b9a65e8e713d6e6188eea0e5ec40953fb0db0e47584fad875cb6811
     # MT6893_KERNEL_TARBALL overrides the path; MT6893_KERNEL_VERSION names the
-    # build dir (use the commit, e.g. "rp4pro-rocknix63-1b45576d7d3b").
+    # build dir (use the commit, e.g. "rp4pro-rocknix64-1b45576d7d3b").
     # ROCKNIX's generic mainline/7.3 patches are not applied: they are not needed
     # here and two of them do not apply to this tree;
     # devices/MT6893/patches/linux/*.patch still apply.
-    PKG_VERSION="${MT6893_KERNEL_VERSION:-rp4pro-rocknix63-1b45576d7d3b}"
+    PKG_VERSION="${MT6893_KERNEL_VERSION:-rp4pro-rocknix64-1b45576d7d3b}"
     PKG_URL="file://${MT6893_KERNEL_TARBALL:-/Volumes/rp4build/rocknix63-work/linux-mt6893-rocknix63.tar.gz}"
     PKG_SHA256=""
     PKG_PATCH_DIRS="${DEVICE}"
