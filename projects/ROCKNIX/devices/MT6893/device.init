@@ -592,8 +592,8 @@ device_select_boot() {
 }
 
 # ---------------------------------------------------------------------------
-# Desktop root (Fedora LXQt): /init calls device_select_root after
-# prepare_sysroot, with the ROCKNIX SYSTEM on /sysroot and /flash, /storage
+# Desktop root (Fedora LXQt): rp4_desktop_root, run by the boot chooser
+# (device_select_root, at the end; /init calls it after prepare_sysroot), with the ROCKNIX SYSTEM on /sysroot and /flash, /storage
 # moved under it.  One-shot: only when /storage/.boot-desktop exists, and the
 # flag is deleted (and synced) before anything else is tried, so the start
 # after a desktop boot is ROCKNIX again whatever happens.  The desktop is the
@@ -640,10 +640,12 @@ rp4_desktop_undo() {
   return 0
 }
 
-device_select_root() {
+# the desktop switch itself: runs when the flag exists or the boot menu chose
+# Desktop (RP4_CHOICE=desktop); the flag is deleted either way
+rp4_desktop_root() {
   local d=${RP4_DESKTOP} kver rc lower ufw=/storage/.config/firmware
 
-  [ -e "${RP4_DESKTOP_FLAG}" ] || return 0
+  [ -e "${RP4_DESKTOP_FLAG}" ] || [ "${RP4_CHOICE}" = desktop ] || return 0
   rm -f "${RP4_DESKTOP_FLAG}"
   sync
   if [ -e "${RP4_DESKTOP_FLAG}" ]; then
@@ -651,7 +653,7 @@ device_select_root() {
     return 0
   fi
   kver="$(uname -r)"
-  rp4_dlog "flag found and deleted; kernel ${kver}"
+  rp4_dlog "desktop requested (${RP4_CHOICE_BY:-flag}), flag deleted; kernel ${kver}"
 
   if [ ! -f "${RP4_DESKTOP_IMG}" ]; then
     rp4_dlog "no ${RP4_DESKTOP_IMG}: ROCKNIX boot"
@@ -712,5 +714,221 @@ device_select_root() {
   NEWROOT="${d}"
   NEWINIT=/usr/lib/systemd/systemd
   rp4_dlog "switching to the desktop ($(. "${d}/etc/os-release"; echo "${PRETTY_NAME}"))"
+  return 0
+}
+
+# ---------------------------------------------------------------------------
+# Boot chooser (RP4-57 phase 1): /init calls device_select_root after
+# prepare_sysroot.  For ~1.5 s the bottom line says "Vol- : boot menu"; Vol-
+# held or pressed then opens a text menu on the console (fbcon tty0):
+#   ROCKNIX              the normal boot (always the default entry)
+#   Desktop              only when /storage/desktop/rootfs.img exists; the
+#                        desktop switch above, unchanged (rp4_desktop_root)
+#   ROCKNIX safe mode    ROCKNIX without EmulationStation (textmode.target,
+#                        the same unit as the ROCKNIX "textmode" cmdline word)
+#   Power off
+# Vol+/Vol- move, Power selects.  Nothing pressed, no key reader, any reader
+# error or 30 s without a key = ROCKNIX.  Without the menu the one-shot flag
+# (ES "REBOOT TO DESKTOP") still boots the desktop; when the menu is opened
+# its choice wins and the flag is deleted.  Keys are read by
+# /usr/bin/rp4-keys (state read + key wait with a hard timeout).
+# Nothing is written but the log /storage/rp4pro-boot.log (and the flag
+# deletion).  Note: ROCKNIX's own recovery_mode (USB mass storage export of
+# the SD card) still runs when Vol- is held at the very start of /init, long
+# before this window.
+
+RP4_KEYS=/usr/bin/rp4-keys
+RP4_TTY=/dev/console
+RP4_SPLASH=/usr/bin/rocknix-splash
+RP4_BOOT_LOG=/sysroot/storage/rp4pro-boot.log
+RP4_BOOT_LOG_MAX=65536
+RP4_MENU_WINDOW_MS=1500
+RP4_MENU_IDLE_MS=30000
+RP4_MENU_MAX_KEYS=100
+RP4_POWEROFF="poweroff -f"
+RP4_CHOICE=rocknix
+RP4_CHOICE_BY=
+
+# log to kmsg and storage/rp4pro-boot.log (on /sysroot, or under the desktop
+# root once /storage has moved there); kept under RP4_BOOT_LOG_MAX (+ .old)
+rp4_blog() {
+  local f
+  rp4_kmsg "chooser: $*"
+  for f in "${RP4_BOOT_LOG}" "${RP4_DESKTOP}${RP4_BOOT_LOG#/sysroot}"; do
+    if grep -q " ${f%/*} " /proc/mounts 2>/dev/null; then
+      if [ -f "${f}" ] && [ "$(rp4_size "${f}")" -gt "${RP4_BOOT_LOG_MAX}" ]; then
+        mv -f "${f}" "${f}.old" 2>/dev/null
+      fi
+      echo "[$(cut -d' ' -f1 /proc/uptime)] $*" >>"${f}" 2>/dev/null
+      break
+    fi
+  done
+  return 0
+}
+
+rp4_out() {
+  printf "$@" >>"${RP4_TTY}" 2>/dev/null
+  return 0
+}
+
+# keys held now -> RP4_KEYS_OUT; returns the reader's exit code
+rp4_keys_state() {
+  RP4_KEYS_OUT="$("${RP4_KEYS}" 2>/dev/null)"
+}
+
+# next key press within $1 ms -> RP4_KEYS_OUT (empty on timeout/error);
+# returns the reader's exit code (0 key, 1 timeout, else error)
+rp4_keys_wait() {
+  local rc
+  RP4_KEYS_OUT="$("${RP4_KEYS}" --wait "$1" 2>/dev/null)"
+  rc=$?
+  [ ${rc} -eq 0 ] || RP4_KEYS_OUT=
+  return ${rc}
+}
+
+# menu entries: "id|label" lines
+rp4_menu_entries() {
+  echo "rocknix|ROCKNIX"
+  [ -f "${RP4_DESKTOP_IMG}" ] && echo "desktop|Desktop (Fedora)"
+  echo "safe|ROCKNIX safe mode (no EmulationStation)"
+  echo "poweroff|Power off"
+}
+
+rp4_menu_draw() {
+  local i=0 e
+  rp4_out '\033[2J\033[H\n  RP4 Pro boot menu\n\n'
+  for e in ${RP4_MENU}; do
+    if [ ${i} -eq $1 ]; then
+      rp4_out '  \033[7m > %s \033[0m\n' "$(echo "${e#*|}" | tr '_' ' ')"
+    else
+      rp4_out '    %s\n' "$(echo "${e#*|}" | tr '_' ' ')"
+    fi
+    i=$((i + 1))
+  done
+  rp4_out '\n  Vol+/Vol- move, Power selects\n'
+}
+
+# the menu; sets RP4_CHOICE
+rp4_menu() {
+  local sel=0 n i=0 rc e
+  RP4_MENU="$(rp4_menu_entries | tr ' ' '_')"
+  n=$(echo "${RP4_MENU}" | wc -l)
+  rp4_blog "menu: $(echo "${RP4_MENU}" | cut -d'|' -f1 | tr '\n' ' ')"
+  rp4_menu_draw ${sel}
+  while [ ${i} -lt ${RP4_MENU_MAX_KEYS} ]; do
+    i=$((i + 1))
+    rp4_keys_wait ${RP4_MENU_IDLE_MS}
+    rc=$?
+    case "${rc}:${RP4_KEYS_OUT}" in
+      0:VOLUMEUP) sel=$(( (sel + n - 1) % n )) ;;
+      0:VOLUMEDOWN) sel=$(( (sel + 1) % n )) ;;
+      0:POWER)
+        e="$(echo "${RP4_MENU}" | sed -n "$((sel + 1))p")"
+        RP4_CHOICE=${e%%|*}
+        rp4_blog "menu: selected ${RP4_CHOICE}"
+        return 0
+        ;;
+      1:*)
+        rp4_blog "menu: no key for $((RP4_MENU_IDLE_MS / 1000)) s: ROCKNIX"
+        RP4_CHOICE=rocknix
+        return 0
+        ;;
+      *)
+        rp4_blog "menu: key reader failed (exit ${rc}): ROCKNIX"
+        RP4_CHOICE=rocknix
+        return 0
+        ;;
+    esac
+    rp4_menu_draw ${sel}
+  done
+  rp4_blog "menu: ${RP4_MENU_MAX_KEYS} keys without a choice: ROCKNIX"
+  RP4_CHOICE=rocknix
+}
+
+# sets RP4_CHOICE (rocknix desktop safe poweroff) and RP4_CHOICE_BY
+rp4_chooser() {
+  local rc open= held
+  RP4_CHOICE=rocknix
+  RP4_CHOICE_BY=default
+  if [ ! -x "${RP4_KEYS}" ]; then
+    rp4_blog "no ${RP4_KEYS}: no boot menu"
+    return 0
+  fi
+  rp4_keys_state
+  rc=$?
+  if [ ${rc} -ne 0 ]; then
+    rp4_blog "key reader: no input device (exit ${rc}): no boot menu"
+    return 0
+  fi
+  held="${RP4_KEYS_OUT}"
+  case " ${held} " in
+    *" VOLUMEDOWN "*) open="Vol- held" ;;
+  esac
+  if [ -z "${open}" ]; then
+    rp4_out '\033[1000H\033[2K==> Vol- : boot menu'
+    rp4_keys_wait ${RP4_MENU_WINDOW_MS}
+    rc=$?
+    [ ${rc} -eq 0 ] && [ "${RP4_KEYS_OUT}" = VOLUMEDOWN ] && open="Vol- pressed"
+    if [ -z "${open}" ]; then
+      rp4_out '\033[1000H\033[2K==> Loading, please wait...'
+      rp4_blog "window ${RP4_MENU_WINDOW_MS} ms: ${RP4_KEYS_OUT:-no key} (exit ${rc}), held at start '${held}': no menu"
+      return 0
+    fi
+  fi
+  rp4_blog "boot menu opened (${open})"
+  RP4_CHOICE_BY=menu
+  rp4_menu
+  rp4_out '\033[2J\033[H'
+  case "${RP4_CHOICE}" in
+    rocknix|safe) [ -x "${RP4_SPLASH}" ] && "${RP4_SPLASH}" >/dev/null 2>&1 ;;
+  esac
+  return 0
+}
+
+rp4_poweroff() {
+  rp4_blog "powering off"
+  rp4_out '\033[2J\033[H\n  Powering off...\n'
+  sync
+  mount -o remount,ro /sysroot/storage 2>/dev/null
+  mount -o remount,ro /sysroot/flash 2>/dev/null
+  sync
+  ${RP4_POWEROFF}
+  # still here: power off failed; boot ROCKNIX
+  sleep 1
+  mount -o remount,rw /sysroot/storage 2>/dev/null
+  rp4_blog "power off failed: ROCKNIX"
+  RP4_CHOICE=rocknix
+}
+
+device_select_root() {
+  local flag=
+  rp4_chooser
+  if [ -e "${RP4_DESKTOP_FLAG}" ]; then
+    flag=yes
+    [ "${RP4_CHOICE_BY}" = default ] && RP4_CHOICE_BY=flag
+  fi
+  if [ "${RP4_CHOICE_BY}" = menu ] && [ "${RP4_CHOICE}" != desktop ] && [ -e "${RP4_DESKTOP_FLAG}" ]; then
+    rm -f "${RP4_DESKTOP_FLAG}"
+    sync
+    rp4_blog "menu choice ${RP4_CHOICE}: one-shot desktop flag deleted"
+  fi
+  case "${RP4_CHOICE}" in
+    poweroff)
+      rp4_poweroff
+      ;;
+    safe)
+      INIT_UNIT="--unit=textmode.target"
+      rp4_blog "boot ROCKNIX safe mode (${INIT_UNIT})"
+      return 0
+      ;;
+  esac
+  rp4_desktop_root
+  if [ -n "${NEWROOT}" ]; then
+    rp4_blog "boot Desktop (${RP4_CHOICE_BY})"
+  elif [ "${RP4_CHOICE}" = desktop ] || { [ -n "${flag}" ] && [ "${RP4_CHOICE_BY}" = flag ]; }; then
+    rp4_blog "Desktop did not start (see storage/desktop/boot.log): boot ROCKNIX"
+  else
+    rp4_blog "boot ROCKNIX (${RP4_CHOICE_BY})"
+  fi
   return 0
 }
