@@ -125,19 +125,24 @@ case ${DEVICE} in
     # Image 57 (rp4pro-rocknix57 c223695ceed9 = branch rp4pro-74-v74-rc7: the 56d
     # kernel (285 commits) on v7.4-rc7 instead of v7.4-rc6, 0 conflicts; the
     # panfrost tree is identical to 56d's).
+    # Image 62 (rp4pro-rocknix62 84980a4d1981 = branch rp4pro-panfrost-audit3: 57's
+    # c223695ceed9 + 3 panfrost_mmu.c fixes from the RP4-72 round 3 audit:
+    # a83b05579989 (same-context AS reuse left the MMU irqs masked), 62c0294c4d29
+    # (addr_to_mapping took a reference on a dying mapping), 84980a4d1981 (the
+    # fault path could disable an AS handed to another context)).
     # The board DT is linked into the Image (CONFIG_MT6893_EMBEDDED_DTB_*) and
     # replaces LK's tree in setup_arch(), so the boot_a dtb section stays stock.
     # It comes from a local tarball made with git archive (.git excluded):
-    #   git -C /Volumes/rp4build/mt6891-linux archive --format=tar --prefix=linux/ c223695ceed9 \
-    #     | gzip -n -9 > /Volumes/rp4build/rocknix57-work/linux-mt6893-rocknix57.tar.gz
-    #   sha256 2c3180cbcd0755b7e419340014bf27d0baed44478649c123e8b6590125feea06
+    #   git -C /Volumes/rp4build/mt6891-linux archive --format=tar --prefix=linux/ 84980a4d1981 \
+    #     | gzip -n -9 > /Volumes/rp4build/rocknix62-work/linux-mt6893-rocknix62.tar.gz
+    #   sha256 bcc63090b141a0fd040c67d160cfbacc11985b33a809b9390c8407ca3f54035d
     # MT6893_KERNEL_TARBALL overrides the path; MT6893_KERNEL_VERSION names the
-    # build dir (use the commit, e.g. "rp4pro-rocknix57-c223695ceed9").
+    # build dir (use the commit, e.g. "rp4pro-rocknix62-84980a4d1981").
     # ROCKNIX's generic mainline/7.3 patches are not applied: they are not needed
     # here and two of them do not apply to this tree;
     # devices/MT6893/patches/linux/*.patch still apply.
-    PKG_VERSION="${MT6893_KERNEL_VERSION:-rp4pro-rocknix57-c223695ceed9}"
-    PKG_URL="file://${MT6893_KERNEL_TARBALL:-/Volumes/rp4build/rocknix57-work/linux-mt6893-rocknix57.tar.gz}"
+    PKG_VERSION="${MT6893_KERNEL_VERSION:-rp4pro-rocknix62-84980a4d1981}"
+    PKG_URL="file://${MT6893_KERNEL_TARBALL:-/Volumes/rp4build/rocknix62-work/linux-mt6893-rocknix62.tar.gz}"
     PKG_SHA256=""
     PKG_PATCH_DIRS="${DEVICE}"
     # perf from this tree is untested with the ROCKNIX toolchain
