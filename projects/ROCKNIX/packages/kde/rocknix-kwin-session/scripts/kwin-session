@@ -20,7 +20,6 @@ export KWIN_DISABLE_VULKAN=1
 export KWIN_DRM_AFBC_PLANES=1
 export KWIN_DRM_MAIN_THREAD_COMMIT=1
 export KWIN_NO_IMPLICIT_FENCE_WAIT=1
-export KWIN_COMPOSITE_IMMEDIATELY=1
 plane_rotation || export KWIN_ENABLE_HW_ROTATION=0
 
 kwin_keyboard off
@@ -56,9 +55,10 @@ second_rotation() {
 
 output_defaults() {
   [ -n "${WLR_CON}" ] || return 0
-  kscreen-doctor ${SECOND:+"output.${SECOND}.disable"} "output.${WLR_CON}.enable" "output.${WLR_CON}.priority.1" \
+  kscreen-doctor "output.${WLR_CON}.enable" "output.${WLR_CON}.priority.1" \
     "output.${WLR_CON}.rotation.$(rotation_name "$(main_rotation)")" "output.${WLR_CON}.scale.1" \
     "output.${WLR_CON}.brightness.100" >/dev/null 2>&1
+  [ -n "${SECOND}" ] && kscreen-doctor "output.${SECOND}.disable" >/dev/null 2>&1
   local mode=$(get_setting system.display_mode)
   [ -n "${mode}" ] && output_set_mode "$(echo "${mode}" | tr -cd '[:digit:].')"
   dual_screen_defaults
