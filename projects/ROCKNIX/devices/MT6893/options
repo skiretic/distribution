@@ -5,7 +5,8 @@
 # Kernel: the local rp4pro 7.3.4 tree (see packages/linux/package.mk, MT6893).
 # Boot: MediaTek LK boots boot_a (Android boot image v2); the FAT ROCKNIX
 # partition carries KERNEL/SYSTEM as usual, and bootloader/ builds the boot_a
-# image (rp4pro-bootimg.sh).  The kernel cmdline is forced in the kernel
+# image (rp4pro-bootimg.sh) with our LK stand-in tree as its dtb section
+# (packages/rp4pro-lk-standin).  The kernel cmdline is forced in the kernel
 # config (CONFIG_CMDLINE), so EXTRA_CMDLINE is informational only.
 ################################################################################
 
@@ -78,7 +79,7 @@
     FIRMWARE="mt6893-firmware"
 
   # Additional packages to install
-    ADDITIONAL_PACKAGES="inputplumber valkyrie"
+    ADDITIONAL_PACKAGES="inputplumber valkyrie rp4pro-lk-standin"
 
   # Debug tty path (ttyGS0 exists only once a USB ACM gadget is bound; see
   # bootloader/rp4pro-debug-post-flash.sh)

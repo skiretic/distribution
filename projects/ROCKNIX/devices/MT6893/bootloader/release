@@ -5,24 +5,27 @@
 # as target/BOOT_A + target/BOOT_A.md5, which the initramfs installs to the
 # boot_a partition during an update (devices/MT6893/device.init).  Same
 # builder and inputs as bootloader/mkimage, so BOOT_A is byte-identical to
-# target/<image name>-boot_a.img.  Needs MT6893_STOCK_DTB (the stock dtb
-# section; vendor data, never in git); without it the tar has no BOOT_A, and
-# the initramfs then refuses that tar if it changes the kernel.
+# target/<image name>-boot_a.img.  The dtb section is our LK stand-in tree
+# (packages/rp4pro-lk-standin, /usr/share/bootloader/rp4pro-lk-standin.dtt):
+# no vendor data.  MT6893_STOCK_DTB (the stock dtb section, images up to 65)
+# is no longer used.
 
 # find_file_path picks this file instead of projects/ROCKNIX/bootloader/release:
 # run that one first (it fills 3rdparty/bootloader, which mkimage needs)
 . "${PROJECT_DIR}/${PROJECT}/bootloader/release"
 
-if [ -n "${MT6893_STOCK_DTB}" ] && [ -f "${MT6893_STOCK_DTB}" ]; then
-  echo "release: building target/BOOT_A (boot_a image, LK header v2)..."
-  mkdir -p "${RELEASE_DIR}/target"
-  sh "${PROJECT_DIR}/${PROJECT}/devices/${DEVICE}/filesystem/usr/share/bootloader/rp4pro-bootimg.sh" \
-    "${TARGET_IMG}/${IMAGE_NAME}.kernel" "${MT6893_STOCK_DTB}" \
-    "${RELEASE_DIR}/target/BOOT_A" || exit 1
-  (
-    cd "${RELEASE_DIR}"
-    md5sum -t target/BOOT_A >target/BOOT_A.md5
-  )
-else
-  echo "release: MT6893_STOCK_DTB not set: the update tar carries no BOOT_A"
+RP4PRO_DTT="${RELEASE_DIR}/3rdparty/bootloader/rp4pro-lk-standin.dtt"
+[ -n "${MT6893_STOCK_DTB}" ] && echo "release: MT6893_STOCK_DTB is set but no longer used (boot_a takes the stand-in tree)"
+if [ ! -f "${RP4PRO_DTT}" ]; then
+  echo "release: ${RP4PRO_DTT} missing (package rp4pro-lk-standin): no BOOT_A, stop"
+  exit 1
 fi
+echo "release: building target/BOOT_A (boot_a image, LK header v2, stand-in dtb)..."
+mkdir -p "${RELEASE_DIR}/target"
+sh "${PROJECT_DIR}/${PROJECT}/devices/${DEVICE}/filesystem/usr/share/bootloader/rp4pro-bootimg.sh" \
+  "${TARGET_IMG}/${IMAGE_NAME}.kernel" "${RP4PRO_DTT}" \
+  "${RELEASE_DIR}/target/BOOT_A" || exit 1
+(
+  cd "${RELEASE_DIR}"
+  md5sum -t target/BOOT_A >target/BOOT_A.md5
+)

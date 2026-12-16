@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * Retroid Pocket 4 Pro: stand-in for the dtb section of the boot image (RP4-92).
+ *
+ * Written for the rp4pro project; nothing here is copied from Retroid's or
+ * MediaTek's compiled tree.  Linux never uses this tree: our kernel embeds its
+ * own board tree (CONFIG_MT6893_EMBEDDED_DTB_RP4PRO*) and swaps it in at
+ * setup_arch().  This file only has to satisfy MediaTek's LK on the way there.
+ *
+ * What LK (fw 1.0.0.167, lk_a) does with the boot image dtb, and therefore
+ * what this file must provide (evidence: rp4pro notes, research/standin-dtb.md):
+ *
+ *  1. prepare_kernel_dtb applies the dtbo partition with libufdt.  The overlay
+ *     resolves 49 symbols through /__symbols__ (dtc -@); a missing one is
+ *     "boot image dtb_overlay fail" and no boot.  Each labelled node below
+ *     exists only to be a target: the overlay's fragments land in it.
+ *     The label names are fixed by the overlay's __fixups__ (interface).
+ *  2. boot_linux_fdt asserts on: no root node, no /chosen (setprop on a bad
+ *     offset), and platform_fdt_scp() not finding compatible "mediatek,scp".
+ *     It creates /memory when missing, but we keep one.
+ *  3. The mblock code needs /reserved-memory (it adds mblock-N-* nodes there;
+ *     "couldn't find /reserved-memory" makes the mblock step return 1 and LK
+ *     asserts at mt_boot.c:0x614).
+ *  4. LK's SCP loader reads status, scp_sramSize (and optional scpctl) from
+ *     the "mediatek,scp" node of THIS tree to decide whether to load the SCP
+ *     firmware and reserve its mblock.  Stock loads it; we keep that so the
+ *     mblock layout (which our kernel's static reserved-memory list mirrors)
+ *     stays the same.  0x180000 = 1.5 MiB SCP SRAM (MT6893 hardware fact).
+ *
+ * The root must be #address-cells = #size-cells = 2: LK writes /memory and the
+ * mblock reg properties as two-cell pairs, and the kernel parses LK's /memory
+ * with the root cell counts of this tree before it swaps trees.
+ *
+ * Everything else LK writes (atag,*, bootargs, initrd, kaslr, mblock nodes,
+ * /firmware/android, /debug-kinfo, ...) it creates itself; nodes it only
+ * patches when present (EMI/DRAMC info, mmc0 status, spm version, VPU, modem)
+ * are left out on purpose: LK logs a line and goes on, and our kernel reads
+ * none of them.
+ */
+
+/dts-v1/;
+
+/ {
+	model = "Retroid Pocket 4 Pro (LK stand-in tree, not used by Linux)";
+	compatible = "retroid,rp4pro-lk-standin";
+	#address-cells = <2>;
+	#size-cells = <2>;
+
+	chosen: chosen {
+		/* LK asserts if /chosen/bootargs is missing (app/mt_boot/bootargs.c:106,
+		 * seen 12-16 test 1); it appends its own args. Linux ignores it (CMDLINE_FORCE). */
+		bootargs = "console=tty0";
+	};
+
+	memory {
+		device_type = "memory";
+		/* placeholder; LK overwrites reg with the real DRAM ranges */
+		reg = <0x0 0x40000000 0x0 0x40000000>;
+	};
+
+	reserved_memory: reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+	};
+
+	scp {
+		compatible = "mediatek,scp";
+		status = "okay";
+		scp_sramSize = <0x180000>;
+	};
+
+	/*
+	 * Overlay targets.  Empty on purpose; the dtbo fills them.  One node per
+	 * label in the dtbo's __fixups__ (fw 167: 49 labels, chosen and
+	 * reserved_memory above included).
+	 */
+	targets {
+		accdet: accdet { };
+		apuart1: apuart1 { };
+		auxadc: auxadc { };
+		camera_af_hw_node: camera-af-hw-node { };
+		charger: charger { };
+		dispsys_config: dispsys-config { };
+		dsi0: dsi0 { };
+		dsi_te: dsi-te { };
+		extcon_usb: extcon-usb { };
+		fusb304: fusb304 { };
+		goodix_fp: goodix-fp { };
+		gpio: gpio { };
+		gpio_usage_mapping: gpio-usage-mapping { };
+		gps: gps { };
+		i2c0: i2c0 { };
+		i2c1: i2c1 { };
+		i2c2: i2c2 { };
+		i2c3: i2c3 { };
+		i2c4: i2c4 { };
+		i2c5: i2c5 { };
+		i2c6: i2c6 { };
+		i2c7: i2c7 { };
+		i2c8: i2c8 { };
+		i2c9: i2c9 { };
+		irtx_pwm: irtx-pwm { };
+		kd_camera_hw1: kd-camera-hw1 { };
+		keypad: keypad { };
+		md1_sim1_hot_plug_eint: md1-sim1-hot-plug-eint { };
+		md_auxadc: md-auxadc { };
+		mipi_tx_config0: mipi-tx-config0 { };
+		mrdump_ext_rst: mrdump-ext-rst { };
+		mt6360_ldo: mt6360-ldo { };
+		mt6360_pmic: mt6360-pmic { };
+		mt6360_pmu: mt6360-pmu { };
+		mt6360_typec: mt6360-typec { };
+		mt_pmic_vcamio_ldo_reg: mt-pmic-vcamio-ldo-reg { };
+		mt_pmic_vtp_ldo_reg: mt-pmic-vtp-ldo-reg { };
+		mtkfb: mtkfb { };
+		odm: odm { };
+		pio: pio { };
+		pmic_clock_buffer_ctrl: pmic-clock-buffer-ctrl { };
+		ptn36241g: ptn36241g { };
+		smart_pa: smart-pa { };
+		spi0: spi0 { };
+		subpmic_pmu_eint: subpmic-pmu-eint { };
+		tcpc_pd: tcpc-pd { };
+		touch: touch { };
+	};
+};

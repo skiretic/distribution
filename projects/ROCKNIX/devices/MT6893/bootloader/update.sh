@@ -14,7 +14,10 @@
 # rp4pro/boot-rocknix.img, so that file is byte-identical to the build's
 # -boot_a.img and to what boot_a holds (the internal installer writes it to
 # boot_a).  Only an update without BOOT_A (same kernel) rebuilds the file here
-# (built without sha1sum, its header id is zero).  KERNEL.md5 / SYSTEM.md5 on
+# (built without sha1sum, its header id is zero), with the stand-in tree of
+# the new SYSTEM (usr/share/bootloader/rp4pro-lk-standin.dtt) as the dtb.
+# rp4pro/stock-dtb (the stock dtb section that images up to 65 put on the FAT)
+# is no longer used and is removed.  KERNEL.md5 / SYSTEM.md5 on
 # /flash are written fresh from the KERNEL / SYSTEM now there (ROCKNIX format,
 # "<md5>  target/KERNEL"; the initramfs copies only KERNEL and SYSTEM).  Under an older
 # initramfs (RP4PRO_BOOT_A unset: e.g. ROCKNIX 36b applying this update) boot_a
@@ -27,6 +30,7 @@
 RP=$BOOT_ROOT/rp4pro
 LOG=$RP/update.log
 BOOTIMG=$SYSTEM_ROOT/usr/share/bootloader/rp4pro-bootimg.sh
+DTT=$SYSTEM_ROOT/usr/share/bootloader/rp4pro-lk-standin.dtt
 UPD=${RP4PRO_UPDATE_ROOT:-/storage/.update}
 
 # The update's BOOT_A, where the initramfs left it: tar via avfs
@@ -76,15 +80,15 @@ if [ -n "$NEWIMG" ]; then
     echo "rp4pro: storing the update's BOOT_A failed" | tee -a $LOG
     [ -f $RP/boot-rocknix.prev.img ] && mv -f $RP/boot-rocknix.prev.img $RP/boot-rocknix.img
   fi
-elif [ ! -f $RP/stock-dtb ]; then
+elif [ ! -f $DTT ]; then
   BUILT=no
-  echo "rp4pro: no $RP/stock-dtb, boot_a image not rebuilt" | tee -a $LOG
+  echo "rp4pro: no $DTT, boot_a image not rebuilt" | tee -a $LOG
 elif [ ! -f $BOOTIMG ]; then
   BUILT=no
   echo "rp4pro: no $BOOTIMG, boot_a image not rebuilt" | tee -a $LOG
 else
   [ -f $RP/boot-rocknix.img ] && mv -f $RP/boot-rocknix.img $RP/boot-rocknix.prev.img
-  if sh $BOOTIMG $BOOT_ROOT/KERNEL $RP/stock-dtb $RP/boot-rocknix.img >> $LOG 2>&1; then
+  if sh $BOOTIMG $BOOT_ROOT/KERNEL $DTT $RP/boot-rocknix.img >> $LOG 2>&1; then
     BUILT=built
     echo "rp4pro: built $RP/boot-rocknix.img (no BOOT_A in this update)" | tee -a $LOG
   else
@@ -92,6 +96,11 @@ else
     echo "rp4pro: rp4pro-bootimg.sh failed, see $LOG" | tee -a $LOG
     [ -f $RP/boot-rocknix.prev.img ] && mv -f $RP/boot-rocknix.prev.img $RP/boot-rocknix.img
   fi
+fi
+
+# images up to 65 put the stock dtb section on the FAT; nothing reads it now
+if [ -f $RP/stock-dtb ]; then
+  rm -f $RP/stock-dtb && echo "rp4pro: removed $RP/stock-dtb (no longer used)" | tee -a $LOG
 fi
 
 if [ "$BUILT" = stored ] || [ "$BUILT" = built ]; then

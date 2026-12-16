@@ -11,8 +11,9 @@
 #
 # usage: rp4pro-bootimg.sh KERNEL DTB OUT [RAMDISK]
 #   KERNEL   arm64 Image (gzipped here) or Image.gz
-#   DTB      the stock dtb section LK expects (from the stock boot_a; vendor
-#            data, never commit it)
+#   DTB      the dtb section LK expects: our stand-in tree,
+#            /usr/share/bootloader/rp4pro-lk-standin.dtt (packages/
+#            rp4pro-lk-standin; an Android DT table, as the stock section)
 #   RAMDISK  optional gzipped cpio; default: an empty newc cpio (ROCKNIX's
 #            initramfs is built into the Image)
 set -e
