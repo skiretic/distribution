@@ -1,0 +1,7 @@
+#!/bin/sh
+# @SLUG@ launcher (RP4-90 pattern, research/windows-games.md). Tests: winerun.sh TAG SECS SHOTS DIR -- this script.
+GAME_DIR=/storage/winegames/@SLUG@
+. ${RP4_WINE_KIT:-/usr/share/rp4pro-wine}/common.sh
+# Per-game overrides go here, each with the reason, e.g.:
+# GAME_API=wined3d
+run_game "$@"
