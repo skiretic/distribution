@@ -115,6 +115,16 @@ if [ -d "/storage/roms/bios/aethersx2/bios" ] && [ ! -d "/storage/roms/bios/arms
   cp -rf /storage/roms/bios/aethersx2/bios /storage/roms/bios/armsx2
 fi
 
+# Box64's rc is a copy in /storage/.config made at install time and never re-synced. Replace a copy that is
+# still the untouched box64 v0.4.4 stock file (md5 below) with the image's, which may carry device defaults
+# (MT6893: BOX64_MMAP32=0 for Wine, RP4-96). An edited copy is left alone. ~/.box64rc overrides either.
+BOX64RC="/storage/.config/box64.box64rc"
+if [ -f "${BOX64RC}" ] && [ -f /usr/config/box64.box64rc ] &&
+   [ "$(md5sum < "${BOX64RC}" | cut -d' ' -f1)" = "7109c1a56203dce0338eaeced4fc452c" ] &&
+   ! cmp -s /usr/config/box64.box64rc "${BOX64RC}"; then
+  cp -f /usr/config/box64.box64rc "${BOX64RC}"
+fi
+
 # Set the flag to enable batteryplus capacity reporting if it doesn't already exist
 grep -q "^system\.batteryplus\.enabled=" /storage/.config/system/configs/system.cfg ||
     sed -i '$ a\system.batteryplus.enabled=1' /storage/.config/system/configs/system.cfg
