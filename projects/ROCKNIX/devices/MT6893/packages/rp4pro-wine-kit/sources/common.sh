@@ -9,7 +9,10 @@
 #   GAME_NATIVE (Microsoft DLLs next to the exe that must load native, e.g. "d3dx9_35").
 # Overrides: GAME_API=dxvk (default) | wined3d, DXVK_VER (default 3.2.1), WINEPREFIX (default
 #   /storage/winetest/prefix-w64), any env (BOX64_*, WINE_CPU_TOPOLOGY ...), GAME_DESKTOP=WxH: run inside a Wine
-#   virtual desktop of that size (fullscreen on the bare XWayland output only offers 1334x750 in landscape).
+#   virtual desktop of that size (fullscreen on the bare XWayland output only offers 1334x750 in landscape),
+#   GAME_TESS=1: turn on Valkyrie's tessellation (PANVK_DEBUG=tess; off by default). DXVK then offers D3D11 feature
+#   level 11_0 instead of 10_1. Tessellation is compute-emulated and slow (Heaven with it ~1 fps): only for a game
+#   that needs FL 11_0 to start at all.
 # Box64: BOX64_MMAP32=0 for Wine comes from /etc/box64.box64rc (RP4-96); rc files beat the environment, so to change
 #   it use a [wine] section in /storage/.box64rc.
 # Defaults applied every launch (each is a no-op once done):
@@ -105,8 +108,9 @@ run_game() {
   [ -n "$GAME_EXE" ] || { echo "GAME_EXE not set"; return 1; }
   [ -d "$GAME_DIR" ] || { echo "rp4pro-wine: game not found at $GAME_DIR" >&2; return 1; }
   prefix_defaults; game_registry; dxvk_setup || return 1
+  [ "${GAME_TESS:-0}" = 1 ] && export PANVK_DEBUG="${PANVK_DEBUG:+$PANVK_DEBUG,}tess"
   cd "$GAME_DIR/${GAME_WORKDIR:-$(dirname "$GAME_EXE")}" || return 1
-  echo "launch $GAME_EXE $GAME_ARGS $* api=$GAME_API arch=$GAME_ARCH LANG=$LANG wine=$RP4_WINE"
+  echo "launch $GAME_EXE $GAME_ARGS $* api=$GAME_API arch=$GAME_ARCH tess=${GAME_TESS:-0} LANG=$LANG wine=$RP4_WINE"
   if [ -n "$GAME_DESKTOP" ]; then
     exec box64 "$WINE" explorer /desktop=$GAME_SLUG,$GAME_DESKTOP "$GAME_DIR/$GAME_EXE" $GAME_ARGS "$@"
   fi
