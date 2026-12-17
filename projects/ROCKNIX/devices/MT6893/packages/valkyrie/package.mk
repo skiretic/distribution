@@ -2,6 +2,15 @@
 # Copyright (C) 2026-present ROCKNIX (https://github.com/ROCKNIX)
 
 PKG_NAME="valkyrie"
+# 0a2f8f9fef8 = valkyrie-tess-optin: valkyrie-tess 8caca818da3 (RP4-93, 8 commits
+# on 4175f80bfcb below: tessellation by compute emulation on the v9 job manager,
+# after Honeykrisp; TCS as compute, libpoly's tessellator as libpan kernels,
+# GS/XFB/polygon mode behind a TES; a83f804c9b5 fixes the Bifrost compiler's
+# 64-bit udiv_aligned_4) + 0a2f8f9fef8: tessellation OFF by default,
+# PANVK_DEBUG=tess advertises it (DXVK feature level 11_0 instead of 10_1).
+# libpan's kernels must be compiled by the panfrost_compile of THIS tree (the
+# udiv fix): valkyrie:host builds it and pre_configure_target puts it first in
+# PATH, so valkyrie:host has to be rebuilt with every bump.
 # 4175f80bfcb = valkyrie-dxvk-default: 1c043f165c2 (below) + one commit, the DXVK
 # features ON by default (owner 12-16); PANVK_DEBUG=no_dxvk turns them off.
 # 1c043f165c2 = valkyrie-dxvk-merge (RP4-90, DirectX via DXVK): valkyrie-dxvk
@@ -100,8 +109,8 @@ PKG_NAME="valkyrie"
 #   git archive --format=tar --prefix=valkyrie-<sha>/ <sha> | gzip -n
 # (made with macOS gzip; PKG_SHA256 is that file's). valkyrie:host must be
 # rebuilt from the same tree.
-PKG_VERSION="4175f80bfcb7e1c6a3bb09d3b45d66764d9ce7e4"
-PKG_SHA256="02fa9962da644813fe4e2b3db8550a0356f531bc7753c7ae80720013fdd4c638"
+PKG_VERSION="0a2f8f9fef899026649cc840ee420eb64f90e356"
+PKG_SHA256="78e0f4c56a4fb8f57bf9a3c9a56b4b97440b2cb80fdb78e8db61b2b65009814d"
 PKG_LICENSE="MIT"
 PKG_SITE="https://github.com/skiretic/valkyrie"
 PKG_URL="${PKG_SITE}/archive/${PKG_VERSION}.tar.gz"
@@ -156,6 +165,11 @@ makeinstall_host() {
 
 pre_configure_target() {
   export PATH="${TOOLCHAIN}/lib/valkyrie/bin:${PATH}"
+  # RP4-93: libpan must be built by this tree's panfrost_compile (valkyrie:host),
+  # never a prebuilt one; meson resolves it at setup time, so check it here.
+  [ "$(command -v panfrost_compile)" = "${TOOLCHAIN}/lib/valkyrie/bin/panfrost_compile" ] ||
+    die "valkyrie: panfrost_compile is $(command -v panfrost_compile), not valkyrie:host's"
+  echo "valkyrie: panfrost_compile = $(command -v panfrost_compile)"
   export MESA_GIT_SHA1_OVERRIDE="${PKG_VERSION}"
 }
 
