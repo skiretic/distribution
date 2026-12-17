@@ -1,0 +1,47 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: skiretic <110794507+skiretic@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 20:00:00 -0500
+Subject: [PATCH] pan: flush FP32 denormals when the shader asks for no FP32
+ denorm mode
+
+Backport of Valkyrie 9e598faf728 (valkyrie-dxvk-nan, RP4-90) to Mesa
+26.2.4 for panfrost GL. On Valhall, a shader without an FP32 denorm mode
+ran in PRESERVE_SUBNORMALS: FMUL/FMA keep denormals while FRSQ/FRCP/FLOG2
+flush them on input, so `x > 0 ? v * rsq(x) : 0` still yields Inf/NaN for
+a denormal x. Unigine Heaven shows black blocks on WineD3D-GL (and DXVK).
+Such shaders now get FP32 flush-to-zero (hardware mode DX11), like desktop
+drivers; internal shaders keep the old mode. PAN_FTZ_DEFAULT=0 restores the
+old behaviour.
+---
+--- a/src/panfrost/compiler/pan_compiler.c
++++ b/src/panfrost/compiler/pan_compiler.c
+@@ -13,6 +13,7 @@
+ 
+ #include "pan_compiler.h"
+ #include "pan_nir.h"
++#include "util/u_debug.h"
+ 
+ #include "bifrost/bi_debug.h"
+ #include "bifrost/bifrost_compile.h"
+@@ -326,6 +327,21 @@
+          assert(!nir_is_denorm_preserve(execution_mode, 32));
+          info->ftz_fp32 = true;
+       }
++
++      /* LOCAL (Valkyrie, RP4-90): a shader that asks for no FP32 denorm mode
++       * gets FP32 flush-to-zero (hardware mode DX11), like desktop D3D/GL/VK
++       * drivers. In PRESERVE_SUBNORMALS mode FMUL/FMA keep denormals but
++       * FRSQ/FRCP/FLOG2 flush them on input, so `x > 0 ? v * rsq(x) : 0` sees
++       * x > 0 and still gets Inf (and 0 * Inf = NaN): Unigine Heaven's black
++       * blocks on DXVK (WineD3D-GL shows the same blocks). Flushing everywhere
++       * makes the guard and the transcendental agree. Internal (meta)
++       * shaders keep the old mode: copies and blits must not touch denormal
++       * texels.
++       * PAN_FTZ_DEFAULT=0 restores the old default (A/B knob). */
++      if (!info->ftz_fp32 && !s->info.internal &&
++          !nir_is_denorm_preserve(execution_mode, 32) &&
++          debug_get_bool_option("PAN_FTZ_DEFAULT", true))
++         info->ftz_fp32 = true;
+    }
+ }
+ 
