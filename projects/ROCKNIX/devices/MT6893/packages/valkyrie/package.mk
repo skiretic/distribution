@@ -2,6 +2,21 @@
 # Copyright (C) 2026-present ROCKNIX (https://github.com/ROCKNIX)
 
 PKG_NAME="valkyrie"
+# 4175f80bfcb = valkyrie-dxvk-default: 1c043f165c2 (below) + one commit, the DXVK
+# features ON by default (owner 12-16); PANVK_DEBUG=no_dxvk turns them off.
+# 1c043f165c2 = valkyrie-dxvk-merge (RP4-90, DirectX via DXVK): valkyrie-dxvk
+# 421ac03fa7c (= f68a1e71154 below + PANVK_DEBUG=dxvk: clip/cull distances,
+# nullDescriptor, robustBufferAccess2 partial) merged with the five RP4-90
+# branches: -fillvp 106f6826be3 (fillModeNonSolid via a polygon mode GS,
+# multiViewport, depth bias for line/point polygons), -rob2 21069721d06
+# (robustBufferAccess2: texel buffers, vertex attributes, index fetch), -xfbcull
+# 19180a28031 (switch + clip/cull in the shader cache key 7ca62acd9e1, FS
+# descriptor reserve), -perf cdcecfe1d58 (constant-0 VS clip distances dropped,
+# early ZS for clip-test-only FS, VALK_STATS early-ZS counters), -nan
+# 9e598faf728 (FP32 flush-to-zero default in pan_compiler.c, PAN_FTZ_DEFAULT=0
+# reverts; VALK_NANSCRUB debug knob). In 1c043f165c2 the DXVK features are
+# behind PANVK_DEBUG=dxvk; the FTZ default is shared with GL
+# (devices/MT6893/patches/mesa/0002).
 # f68a1e71154 = local branch valkyrie-audit2-all (RP4-72 Valkyrie audit round 2) on
 # 67edf3533f5 (below), 21 fixes merged from valkyrie-audit2-merge d674e2f9c10,
 # -xfb 5f474879fa9, -gs 5e2afca3f86 and valkyrie-audit2 65f4bd9adc6: render-pass
@@ -85,8 +100,8 @@ PKG_NAME="valkyrie"
 #   git archive --format=tar --prefix=valkyrie-<sha>/ <sha> | gzip -n
 # (made with macOS gzip; PKG_SHA256 is that file's). valkyrie:host must be
 # rebuilt from the same tree.
-PKG_VERSION="f68a1e711544139c4e4d2b90797a39dd1b14a91e"
-PKG_SHA256="954432c106eb73d67e728bb9d6754a7b2ed6aeebd7bd7c2dabd7497b45537c10"
+PKG_VERSION="4175f80bfcb7e1c6a3bb09d3b45d66764d9ce7e4"
+PKG_SHA256="02fa9962da644813fe4e2b3db8550a0356f531bc7753c7ae80720013fdd4c638"
 PKG_LICENSE="MIT"
 PKG_SITE="https://github.com/skiretic/valkyrie"
 PKG_URL="${PKG_SITE}/archive/${PKG_VERSION}.tar.gz"
