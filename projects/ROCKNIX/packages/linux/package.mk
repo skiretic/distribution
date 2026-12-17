@@ -143,6 +143,9 @@ case ${DEVICE} in
     # Image 66 (rp4pro-rocknix66 1b45576d7d3b): image 65 + the LK stand-in dtb in
     # boot_a (devices/MT6893/packages/rp4pro-lk-standin); kernel source, tarball and
     # config = 65 except the LOCALVERSION/cmdline marker.
+    # Image 67 (rp4pro-rocknix67 1b45576d7d3b): image 66 + Valkyrie valkyrie-dxvk-merge
+    # (RP4-90) + the panfrost GL FP32 FTZ patch (devices/MT6893/patches/mesa/0002);
+    # kernel source, tarball and config = 66 except the LOCALVERSION/cmdline marker.
     # The board DT is linked into the Image (CONFIG_MT6893_EMBEDDED_DTB_*) and
     # replaces LK's tree in setup_arch(), so the boot_a dtb section only has to
     # satisfy LK: it is our stand-in tree (rp4pro-lk-standin), not the stock one.
@@ -151,11 +154,11 @@ case ${DEVICE} in
     #     | gzip -n -9 > /Volumes/rp4build/rocknix63-work/linux-mt6893-rocknix63.tar.gz
     #   sha256 80622de38b9a65e8e713d6e6188eea0e5ec40953fb0db0e47584fad875cb6811
     # MT6893_KERNEL_TARBALL overrides the path; MT6893_KERNEL_VERSION names the
-    # build dir (use the commit, e.g. "rp4pro-rocknix66-1b45576d7d3b").
+    # build dir (use the commit, e.g. "rp4pro-rocknix67-1b45576d7d3b").
     # ROCKNIX's generic mainline/7.3 patches are not applied: they are not needed
     # here and two of them do not apply to this tree;
     # devices/MT6893/patches/linux/*.patch still apply.
-    PKG_VERSION="${MT6893_KERNEL_VERSION:-rp4pro-rocknix66-1b45576d7d3b}"
+    PKG_VERSION="${MT6893_KERNEL_VERSION:-rp4pro-rocknix67-1b45576d7d3b}"
     PKG_URL="file://${MT6893_KERNEL_TARBALL:-/Volumes/rp4build/rocknix63-work/linux-mt6893-rocknix63.tar.gz}"
     PKG_SHA256=""
     PKG_PATCH_DIRS="${DEVICE}"
