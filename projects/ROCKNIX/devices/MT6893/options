@@ -79,7 +79,7 @@
     FIRMWARE="mt6893-firmware"
 
   # Additional packages to install
-    ADDITIONAL_PACKAGES="inputplumber valkyrie rp4pro-lk-standin rp4pro-wine-kit"
+    ADDITIONAL_PACKAGES="inputplumber valkyrie rp4pro-lk-standin"
 
   # Debug tty path (ttyGS0 exists only once a USB ACM gadget is bound; see
   # bootloader/rp4pro-debug-post-flash.sh)
